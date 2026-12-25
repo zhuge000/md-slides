@@ -1,0 +1,242 @@
+{
+  "version": 1,
+  "slideSize": {
+    "w": 1280,
+    "h": 720
+  },
+  "slides": {
+    "1": {
+      "mode": "frozen",
+      "boxes": {
+        "blk_002f8512_0": {
+          "x": 72,
+          "y": 256,
+          "w": 1120,
+          "h": 280
+        },
+        "blk_bc9b221e_0": {
+          "x": 74,
+          "y": 584,
+          "w": 1120,
+          "h": 68
+        }
+      }
+    },
+    "4": {
+      "mode": "frozen",
+      "boxes": {
+        "blk_9442709a_0": {
+          "x": 63,
+          "y": 279,
+          "w": 1120,
+          "h": 114
+        }
+      }
+    },
+    "5": {
+      "mode": "frozen",
+      "boxes": {
+        "blk_6d0ae081_0": {
+          "x": 80,
+          "y": 284,
+          "w": 1120,
+          "h": 141
+        },
+        "blk_fe4fcb65_0": {
+          "x": 80,
+          "y": 471,
+          "w": 1120,
+          "h": 108
+        },
+        "blk_8a3b27ad_0": {
+          "x": 73,
+          "y": 617,
+          "w": 1120,
+          "h": 113
+        }
+      }
+    },
+    "6": {
+      "mode": "frozen",
+      "boxes": {
+        "blk_0c55d31f_0": {
+          "x": 69,
+          "y": 285,
+          "w": 1120,
+          "h": 280
+        }
+      }
+    },
+    "7": {
+      "mode": "frozen",
+      "boxes": {
+        "blk_2ef26f83_0": {
+          "x": 411,
+          "y": 298,
+          "w": 288,
+          "h": 121
+        }
+      }
+    },
+    "9": {
+      "mode": "frozen",
+      "elements": [
+        {
+          "id": "el_img_my1oxv3k_1",
+          "type": "image",
+          "x": 816,
+          "y": 319,
+          "w": 374,
+          "h": 258,
+          "src": "demo_assets/2.png",
+          "fit": "contain",
+          "rotation": 0,
+          "z": 1,
+          "sourceBlockId": "blk_fbbacc2a_0",
+          "sourceOccurrence": 0
+        },
+        {
+          "id": "el_img_my1qmew8_1",
+          "type": "image",
+          "x": 545,
+          "y": 313,
+          "w": 246,
+          "h": 261,
+          "src": "demo_assets/motion.gif",
+          "fit": "contain",
+          "rotation": 0,
+          "z": 3,
+          "sourceBlockId": "blk_5da18862_0",
+          "sourceOccurrence": 0
+        },
+        {
+          "id": "el_img_my2fggkl_1",
+          "type": "image",
+          "x": 105,
+          "y": 326,
+          "w": 427,
+          "h": 240,
+          "src": "demo_assets/arch.png",
+          "fit": "contain",
+          "rotation": 0,
+          "z": 4,
+          "sourceBlockId": "blk_fbbacc2a_0",
+          "sourceOccurrence": 0
+        }
+      ],
+      "boxes": {
+        "blk_5da18862_0": {
+          "x": 80,
+          "y": 304,
+          "w": 1120,
+          "h": 100
+        }
+      }
+    },
+    "10": {
+      "mode": "frozen",
+      "notes": "三个视频在 layout 里并排固定，直接拖动即可分别调整位置。",
+      "boxes": {
+        "blk_86238ca4_0": {
+          "x": 636,
+          "y": 263,
+          "w": 480,
+          "h": 270
+        },
+        "blk_275ecd88_0": {
+          "x": 157,
+          "y": 311,
+          "w": 380,
+          "h": 214
+        }
+      }
+    },
+    "11": {
+      "mode": "frozen",
+      "boxes": {},
+      "elements": [
+        {
+          "id": "el_demo_frame",
+          "type": "shape",
+          "shape": "roundRect",
+          "x": 95,
+          "y": 244,
+          "w": 566,
+          "h": 99,
+          "fill": "none",
+          "stroke": {
+            "color": "#e8463a",
+            "width": 3,
+            "dash": "solid"
+          },
+          "radius": 12,
+          "rotation": 0,
+          "z": 1,
+          "anim": {
+            "in": {
+              "effect": "fade",
+              "trigger": "click",
+              "durationMs": 500
+            }
+          }
+        },
+        {
+          "id": "el_demo_label",
+          "type": "text",
+          "x": 798,
+          "y": 310,
+          "w": 390,
+          "h": 90,
+          "text": "自由元素：只存在 layout.json",
+          "style": {
+            "fontSize": 26,
+            "color": "#e8463a",
+            "align": "left"
+          },
+          "rotation": 0,
+          "z": 2
+        },
+        {
+          "id": "el_demo_arrow",
+          "type": "arrow",
+          "from": [
+            720,
+            300
+          ],
+          "to": [
+            781,
+            328
+          ],
+          "stroke": {
+            "color": "#e8463a",
+            "width": 3,
+            "dash": "solid"
+          },
+          "head": "triangle",
+          "z": 3
+        }
+      ],
+      "animOrder": [
+        "block:blk_93f3d6fe_0",
+        "element:el_demo_frame"
+      ],
+      "notes": "这一页用 demo_layout.json 固定坐标并叠加标注；备注只在演讲者视图显示。"
+    },
+    "12": {
+      "mode": "frozen",
+      "blockAnims": {
+        "blk_89a11be8_0": {
+          "in": {
+            "effect": "fade",
+            "trigger": "click",
+            "durationMs": 600
+          }
+        }
+      },
+      "animOrder": [
+        "block:blk_89a11be8_0"
+      ],
+      "notes": "按 → 触发淡入；Esc 结束放映。四边滑出工具栏，右键也能唤出。"
+    }
+  }
+}

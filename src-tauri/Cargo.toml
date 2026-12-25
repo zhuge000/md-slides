@@ -1,0 +1,21 @@
+[package]
+name = "md-slides"
+version = "2026.12.25"
+description = "Markdown 驱动、可选布局覆盖的幻灯片桌面应用"
+authors = ["朱戈 <wychs@163.com>"]
+edition = "2021"
+
+[lib]
+name = "md_slides_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

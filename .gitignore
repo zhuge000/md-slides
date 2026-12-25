@@ -1,0 +1,36 @@
+# 依赖与前端构建产物
+node_modules/
+dist/
+.vite/
+
+# Rust / Tauri 编译产物
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# 本地工具、缓存与临时文件
+.workbuddy/
+.screenshots/
+.edge-verify/
+# docs/ 内的内容保持本地忽略
+docs/
+.DS_Store
+Thumbs.db
+*.local
+*.log
+
+# 办公软件锁文件
+.~lock.*#
+
+# 示例项目：只保留源码与资源，排除导出产物与本地测试素材
+examples/*.pdf
+examples/*.pptx
+examples/*.zip
+examples/demo 2/
+examples/卡通.md
+examples/卡通.pptx
+examples/卡通_layout.json
+examples/卡通_assets/
+examples/**/*.mp4
+# 演示用的 10 秒 CC0 公共领域视频属于示例项目资源，需要随仓库分发
+!examples/demo/demo_assets/video.mp4
+!examples/demo/demo_assets/video_silent.mp4
