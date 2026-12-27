@@ -34,6 +34,18 @@ pnpm tauri build --no-bundle # portable exe: src-tauri/target/release/md-slides.
 - Prebuilt Windows binaries: [Releases](https://github.com/zhuge000/md-slides/releases)
 - License: MIT, see [LICENSE](LICENSE). Sample assets are self-drawn or CC0 public domain.
 
+## Platform support
+
+Built on Tauri 2, Windows, macOS and Linux are all supported; current release status:
+
+| Platform | Status | Notes |
+| --- | --- | --- |
+| Windows 11 x64 | Available | Portable `md-slides.exe` in [Releases](https://github.com/zhuge000/md-slides/releases); requires WebView2 Runtime (usually preinstalled on Windows 11) |
+| macOS | Build pending | No prebuilt package yet; follow "Build from source" above to build locally |
+| Linux | Build pending | No prebuilt package yet; follow "Build from source" above (requires Tauri's system WebKit dependencies) |
+
+Open an issue if you would like a macOS / Linux prebuilt release.
+
 ## Author
 
 - Author: 朱戈 (Zhu Ge) · Email: wychs@163.com

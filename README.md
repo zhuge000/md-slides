@@ -21,11 +21,11 @@ MD Slides 是一个本地桌面应用：左边写 Markdown，右边实时预览�
 需要 Node.js 20+、pnpm、Rust 稳定版，Windows 另需 Visual Studio Build Tools 与 WebView2 Runtime。务必先进入项目根目录，否则 `pnpm tauri dev` 会报 `Command "tauri" not found`：
 
 ```bash
-cd C:/Work/wb/md_pptx
+cd path/to/md-slides         # 进入克隆后的项目根目录
 pnpm install
 pnpm tauri dev               # 开发运行
 pnpm typecheck && pnpm test  # 类型检查 + 单元测试
-pnpm tauri build --no-bundle # 免安装 exe：src-tauri/target/release/md-slides.exe
+pnpm tauri build --no-bundle # Windows 免安装 exe：src-tauri/target/release/md-slides.exe
 ```
 
 `examples/demo/demo.md`（中文）和 `examples/demo/demo.en.md`（English）既是软件说明书、Markdown 语法教程，也是各 15 页的演示文稿；两者共用 `examples/demo/demo_assets/` 下的示例图片、GIF 与 CC0 视频。
@@ -34,6 +34,18 @@ pnpm tauri build --no-bundle # 免安装 exe：src-tauri/target/release/md-slide
 
 - 预编译版本见 [Releases](https://github.com/zhuge000/md-slides/releases)（Windows 11 x64 免安装 `md-slides.exe`）
 - 许可：MIT，见 [LICENSE](LICENSE)。示例图片/GIF/视频为自绘或 CC0 公共领域素材。
+
+## 平台支持
+
+基于 Tauri 2，Windows、macOS、Linux 三个桌面平台均可支持；当前发布进度如下：
+
+| 平台 | 状态 | 说明 |
+| --- | --- | --- |
+| Windows 11 x64 | 已发布 | 免安装 `md-slides.exe`，见 [Releases](https://github.com/zhuge000/md-slides/releases)；需 WebView2 Runtime（Win11 通常自带） |
+| macOS | 待构建 | 暂未提供预编译包，可参照上方「快速开始」在本地自行构建 |
+| Linux | 待构建 | 暂未提供预编译包，可参照上方「快速开始」在本地自行构建（需 Tauri 所需的系统 WebKit 等依赖） |
+
+如需要 macOS / Linux 预编译版本，欢迎在 Issues 留言反馈。
 
 ## 作者
 
