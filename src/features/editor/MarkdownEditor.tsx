@@ -5,7 +5,7 @@ import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { markdown } from '@codemirror/lang-markdown';
 import { IconButton, type IconName } from '@/components/Icon';
 import { useI18n } from '@/i18n';
-import { getClipboardImageFile } from '@/hooks/clipboardImage';
+import { classifyMediaFile, getClipboardMediaFile, type PasteMediaKind } from '@/hooks/clipboardImage';
 import { clipboardToMarkdownTable } from './clipboardTable';
 import {
   EDITOR_HISTORY_LIMIT,
@@ -16,6 +16,7 @@ import {
   type EditorHistory,
   type EditorSnapshot,
 } from './editorHistory';
+import { useDisplaySettings } from './displaySettings';
 import { createLivePreviewExtension } from './livePreview';
 import { darkEditorTheme } from './darkTheme';
 import { findMatches } from './search';
@@ -50,8 +51,8 @@ interface MarkdownEditorProps {
   onViewportOffsetChange?: (offset: number) => void;
   /** 页面栏/翻页触发：把编辑器滚动到指定偏移 */
   navigation?: EditorNavigation | null;
-  /** 粘贴图片：保存到项目 assets 后返回相对路径，用于插入 Markdown 图片语法 */
-  onPasteImage?: (file: File) => Promise<string | null>;
+  /** 粘贴/拖入图片或视频：保存到项目 assets 后返回相对路径 */
+  onPasteAsset?: (file: File, kind: PasteMediaKind) => Promise<string | null>;
   /** 图片相对路径解析器，用于自动预览模式显示图片 */
   resolveImageSrc?: (src: string) => string;
   /** 应用明暗主题，决定源码语法高亮配色 */
@@ -92,6 +93,33 @@ const CODE_LANGUAGES = [
   { value: 'markdown', label: 'markdown' },
 ];
 
+/** 生成图片或视频的 Markdown 片段；视频前后补齐空行以便独立成 HTML 块 */
+function buildMediaInsert(
+  doc: Text,
+  from: number,
+  to: number,
+  relative: string,
+  kind: PasteMediaKind,
+  imageAlt: string,
+): { insert: string; cursor: number } {
+  if (kind === 'image') {
+    const insert = `![${imageAlt}](${relative})`;
+    return { insert, cursor: from + insert.length };
+  }
+  const tag = `<video src="${relative}" controls></video>`;
+  const before = doc.sliceString(0, from);
+  const after = doc.sliceString(to);
+  const prefix =
+    before.length > 0 && !before.endsWith('\n\n')
+      ? before.endsWith('\n') ? '\n' : '\n\n'
+      : '';
+  const suffix =
+    after.length > 0 && !after.startsWith('\n\n')
+      ? after.startsWith('\n') ? '\n' : '\n\n'
+      : '';
+  return { insert: `${prefix}${tag}${suffix}`, cursor: from + prefix.length + tag.length };
+}
+
 function isInsideCodeFence(doc: Text, pos: number): boolean {
   const currentLine = doc.lineAt(pos).number;
   let fenceChar: string | null = null;
@@ -119,17 +147,18 @@ export function MarkdownEditor({
   onCursorOffsetChange,
   onViewportOffsetChange,
   navigation,
-  onPasteImage,
+  onPasteAsset,
   resolveImageSrc,
   appTheme = 'light',
 }: MarkdownEditorProps) {
   const { t } = useI18n();
+  const { fontSize: editorFontSize } = useDisplaySettings();
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const onCursorRef = useRef(onCursorOffsetChange);
   const onViewportRef = useRef(onViewportOffsetChange);
-  const onPasteImageRef = useRef(onPasteImage);
+  const onPasteAssetRef = useRef(onPasteAsset);
   const syncingRef = useRef(false);
   const pendingNavigationRef = useRef<number | null>(null);
   const previewCompartmentRef = useRef(new Compartment());
@@ -162,7 +191,7 @@ export function MarkdownEditor({
 
   onChangeRef.current = onChange;
   onCursorRef.current = onCursorOffsetChange;
-  onPasteImageRef.current = onPasteImage;
+  onPasteAssetRef.current = onPasteAsset;
 
   const matches = useMemo(
     () => findMatches(value, searchQuery, { caseSensitive }),
@@ -360,7 +389,7 @@ export function MarkdownEditor({
           EditorView.lineWrapping,
           previewCompartmentRef.current.of(
             mode === 'preview'
-              ? createLivePreviewExtension(resolveImageRef.current)
+              ? createLivePreviewExtension(resolveImageRef.current, editorFontSize)
               : [],
           ),
           EditorView.updateListener.of((update) => {
@@ -378,20 +407,34 @@ export function MarkdownEditor({
           }),
           EditorView.domEventHandlers({
             paste: (event, viewInstance) => {
-              const file = getClipboardImageFile(event);
-              if (file) {
+              const media = getClipboardMediaFile(event);
+              if (media) {
                 event.preventDefault();
-                const handler = onPasteImageRef.current;
+                const handler = onPasteAssetRef.current;
                 if (!handler) return true;
+                const selection = viewInstance.state.selection.main;
+                const { file, kind } = media;
                 void (async () => {
-                  const relative = await handler(file);
+                  const relative = await handler(file, kind);
                   if (!relative) return;
-                  const selection = viewInstance.state.selection.main;
-                  const insert = `![${t('editor.imageAlt')}](${relative})`;
-                  viewInstance.dispatch({
-                    changes: { from: selection.from, to: selection.to, insert },
-                    selection: { anchor: selection.from + insert.length },
+                  const currentView = viewRef.current;
+                  if (!currentView) return;
+                  const doc = currentView.state.doc;
+                  const from = Math.min(selection.from, doc.length);
+                  const to = Math.min(selection.to, doc.length);
+                  const { insert, cursor } = buildMediaInsert(
+                    doc,
+                    from,
+                    to,
+                    relative,
+                    kind,
+                    t('editor.imageAlt'),
+                  );
+                  currentView.dispatch({
+                    changes: { from, to, insert },
+                    selection: { anchor: cursor },
                     scrollIntoView: true,
+                    userEvent: 'input.paste',
                   });
                 })();
                 return true;
@@ -428,23 +471,37 @@ export function MarkdownEditor({
             drop: (event, viewInstance) => {
               const files = Array.from(event.dataTransfer?.files ?? []);
               if (files.length === 0) return false;
-              const file = files.find((item) => item.type.startsWith('image/')) ?? files[0];
+              const media = files
+                .map((file) => ({ file, kind: classifyMediaFile(file) }))
+                .find(
+                  (item): item is { file: File; kind: PasteMediaKind } =>
+                    item.kind !== null,
+                );
+              if (!media) return false;
               event.preventDefault();
-              const handler = onPasteImageRef.current;
+              const handler = onPasteAssetRef.current;
               if (!handler) return true;
               const pos =
                 viewInstance.posAtCoords({ x: event.clientX, y: event.clientY }) ??
                 viewInstance.state.selection.main.from;
               void (async () => {
-                const relative = await handler(file);
+                const relative = await handler(media.file, media.kind);
                 if (!relative) return;
                 const currentView = viewRef.current;
                 if (!currentView) return;
-                const insert = `![${t('editor.imageAlt')}](${relative})`;
-                const at = Math.min(pos, currentView.state.doc.length);
+                const doc = currentView.state.doc;
+                const at = Math.min(pos, doc.length);
+                const { insert, cursor } = buildMediaInsert(
+                  doc,
+                  at,
+                  at,
+                  relative,
+                  media.kind,
+                  t('editor.imageAlt'),
+                );
                 currentView.dispatch({
                   changes: { from: at, insert },
-                  selection: { anchor: at + insert.length },
+                  selection: { anchor: cursor },
                   scrollIntoView: true,
                   userEvent: 'input.paste',
                 });
@@ -543,10 +600,12 @@ export function MarkdownEditor({
     if (!view) return;
     view.dispatch({
       effects: previewCompartmentRef.current.reconfigure(
-        mode === 'preview' ? createLivePreviewExtension(resolveImageSrc) : [],
+        mode === 'preview'
+          ? createLivePreviewExtension(resolveImageSrc, editorFontSize)
+          : [],
       ),
     });
-  }, [mode, resolveImageSrc]);
+  }, [mode, resolveImageSrc, editorFontSize]);
 
   useEffect(() => {
     const view = viewRef.current;

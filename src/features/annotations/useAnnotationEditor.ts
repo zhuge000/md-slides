@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { buildFrozenBoxes, updateBlockBox } from '@/core/layout/blockBox';
+import { buildFrozenBoxes, isFloatableBlock, updateBlockBox } from '@/core/layout/blockBox';
 import { cropToElementBox, FULL_CROP, getImageBaseBox, isFullCrop } from '@/core/layout/imageCrop';
 import { t } from '@/i18n';
 import type { ImageCrop, ImageElement, SlideElement, SlidePatch } from '@/core/model/types';
-import { savePastedImage } from '@/services/project';
+import { savePastedAsset } from '@/services/project';
 import { useDeckStore } from '@/stores/deckStore';
 import { createDefaultElement, type ElementToolKind } from './createElement';
 
@@ -187,7 +187,12 @@ export function useAnnotationEditor() {
       const state = useDeckStore.getState();
       if (!state.project || !state.layoutWritable) return;
       const existing = state.layout.slides[String(state.currentSlide)]?.elements ?? [];
-      const element = createDefaultElement(kind, state.slideSize, existing);
+      const element = createDefaultElement(
+        kind,
+        state.slideSize,
+        existing,
+        t('annotate.defaultText'),
+      );
       commit((current) => [...current, element]);
       setSelectedIds([element.id]);
       setCropElementId(null);
@@ -426,14 +431,30 @@ export function useAnnotationEditor() {
     [setSlidePatch],
   );
 
-  /** 首次拖动/点选块时只固化该块的坐标，其余块继续按 Markdown 流式排版 */
+  /**
+   * 首次拖动/缩放块时一次性固化本页所有可浮动块的实测坐标：
+   * 这样同页的视频、引用、表格等块不会因其中一个脱离流式排版而互相复位；
+   * 文字块仍按 Markdown 流式排版，已有坐标与样式全部保留。
+   */
   const freezeTableBlock = useCallback(
     (blockId: string, rects: Record<string, RectLike>) => {
       const state = useDeckStore.getState();
       if (!state.project || !state.layoutWritable) return;
       const index = state.currentSlide;
       const existing = state.layout.slides[String(index)];
-      const boxes = buildFrozenBoxes([blockId], rects, existing?.boxes);
+      const blocks = state.deck.slides[index]?.blocks ?? [];
+      const hidden = new Set(existing?.hiddenBlocks ?? []);
+      const floatableRects: Record<string, RectLike> = {};
+      for (const block of blocks) {
+        if (hidden.has(block.id) || !isFloatableBlock(block)) continue;
+        const rect = rects[block.id];
+        if (rect) floatableRects[block.id] = rect;
+      }
+      const boxes = buildFrozenBoxes(
+        blocks.map((block) => block.id),
+        floatableRects,
+        existing?.boxes,
+      );
       const next: SlidePatch = {
         ...(existing ?? { mode: 'frozen' }),
         mode: 'frozen',
@@ -473,7 +494,7 @@ export function useAnnotationEditor() {
       }
       try {
         const dimensions = await loadImageDimensions(file);
-        const relative = await savePastedImage(state.project.dir, state.project.assetsDir, file);
+        const relative = await savePastedAsset(state.project.dir, state.project.assetsDir, file);
         const latest = useDeckStore.getState();
         if (!latest.project) return;
         const maxW = 480;

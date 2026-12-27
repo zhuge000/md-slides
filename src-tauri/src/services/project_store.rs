@@ -8,6 +8,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use thiserror::Error;
 
+/// 允许写入项目资源目录的图片与视频扩展名
+const ALLOWED_ASSET_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "gif", "bmp", "mp4", "m4v", "webm", "ogv", "ogg", "mov",
+];
+
 #[derive(Debug, Error)]
 pub enum ProjectError {
     #[error("路径不存在或无法访问：{0}")]
@@ -255,15 +260,14 @@ pub fn save_asset_image(
     ext: &str,
 ) -> Result<String, ProjectError> {
     if bytes.is_empty() {
-        return Err(ProjectError::InvalidContent("图片内容为空".to_string()));
+        return Err(ProjectError::InvalidContent("资源内容为空".to_string()));
     }
     let root = canonical_dir(dir)?;
     let assets_name = validate_file_name(assets_dir)?;
     let ext = ext.to_ascii_lowercase();
-    let allowed = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
-    if !allowed.contains(&ext.as_str()) {
+    if !ALLOWED_ASSET_EXTS.contains(&ext.as_str()) {
         return Err(ProjectError::InvalidContent(format!(
-            "不支持的图片格式：{ext}"
+            "不支持的资源格式：{ext}"
         )));
     }
 
@@ -379,17 +383,16 @@ pub fn import_asset_file(
     let source = fs::canonicalize(source_path)
         .map_err(|_| ProjectError::DirUnavailable(source_path.to_string()))?;
     if !source.is_file() {
-        return Err(ProjectError::InvalidContent("请选择图片文件".to_string()));
+        return Err(ProjectError::InvalidContent("请选择图片或视频文件".to_string()));
     }
     let ext = source
         .extension()
         .and_then(|ext| ext.to_str())
         .map(|ext| ext.to_ascii_lowercase())
         .unwrap_or_default();
-    let allowed = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
-    if !allowed.contains(&ext.as_str()) {
+    if !ALLOWED_ASSET_EXTS.contains(&ext.as_str()) {
         return Err(ProjectError::InvalidContent(format!(
-            "不支持的图片格式：{ext}"
+            "不支持的资源格式：{ext}"
         )));
     }
     fs::create_dir_all(&assets_path)?;
@@ -758,6 +761,15 @@ mod tests {
 
         assert!(save_asset_image(&root, "../evil", b"x", "png").is_err());
         assert!(save_asset_image(&root, "aa_assets", b"x", "exe").is_err());
+
+        // 视频同样保存到资源目录，并返回 video/mp4 data URL
+        let video = save_asset_image(&root, "aa_assets", b"fake-mp4", "mp4").unwrap();
+        assert!(video.ends_with(".mp4"));
+        assert_eq!(fs::read(dir.join(&video)).unwrap(), b"fake-mp4".to_vec());
+        assert!(read_asset_data_url(&root, &video)
+            .unwrap()
+            .starts_with("data:video/mp4;base64,"));
+
         fs::remove_dir_all(&dir).unwrap();
     }
 

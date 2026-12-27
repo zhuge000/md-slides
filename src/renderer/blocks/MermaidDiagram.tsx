@@ -1,9 +1,33 @@
 import { useEffect, useState } from 'react';
 import mermaid from 'mermaid';
 import { useI18n } from '@/i18n';
+import { getDisplaySettings, slideFontScale, useDisplaySettings } from '@/features/editor/displaySettings';
 
 let initialized = false;
 let seq = 0;
+
+/**
+ * Mermaid 13 用 Canvas `ctx.measureText` 预估节点文字宽度来排版和换行。
+ * 若设成 `inherit`，`ctx.font = "400 16px inherit"` 是无效 CSS 字体简写，
+ * Canvas 会退回默认小字号，实测宽度明显小于 SVG 实际渲染宽度，
+ * 于是出现「文字超出方框」；这里使用与应用正文一致的显式字体栈，
+ * 保证测量字体与 SVG 根节点的 font-family 完全一致。
+ */
+export const MERMAID_FONT_FAMILY =
+  "'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, 'Segoe UI', sans-serif";
+/** MD 自动预览中的 Mermaid 基准字号（与编辑器默认正文字号一致） */
+export const MERMAID_LIVE_BASE_FONT_SIZE = 14;
+/** 幻灯片预览中的 Mermaid 基准字号（与幻灯片正文 22px 一致） */
+export const MERMAID_SLIDE_BASE_FONT_SIZE = 22;
+
+/** 按编辑器字号按钮的倍率动态计算 Mermaid 字号 */
+export function getMermaidFontSize(
+  surface: 'editor' | 'slide',
+  editorFontSize = getDisplaySettings().fontSize,
+): number {
+  const base = surface === 'editor' ? MERMAID_LIVE_BASE_FONT_SIZE : MERMAID_SLIDE_BASE_FONT_SIZE;
+  return Math.round(base * slideFontScale(editorFontSize) * 10) / 10;
+}
 
 function ensureInitialized(): void {
   if (initialized) return;
@@ -11,7 +35,7 @@ function ensureInitialized(): void {
     startOnLoad: false,
     theme: 'default',
     securityLevel: 'strict',
-    fontFamily: 'inherit',
+    fontFamily: MERMAID_FONT_FAMILY,
   });
   initialized = true;
 }
@@ -42,6 +66,20 @@ export function normalizeMermaidSvg(svg: string): string {
   });
 }
 
+/** 把 Mermaid 源码渲染为规范化 SVG，供 React 与编辑器自动预览共用 */
+export async function renderMermaidAsSvg(
+  code: string,
+  fontSize = getMermaidFontSize('slide'),
+): Promise<string> {
+  ensureInitialized();
+  const id = `mermaid-${Date.now()}-${(seq += 1)}`;
+  // 逐次渲染传入字号，避免全局 initialize 写死字号；Mermaid 13 的每次 render 都有独立配置快照
+  const result = await mermaid.render(id, code, {
+    config: { themeVariables: { fontSize: `${fontSize}px` } },
+  });
+  return normalizeMermaidSvg(result.svg);
+}
+
 interface MermaidDiagramProps {
   code: string;
 }
@@ -49,19 +87,18 @@ interface MermaidDiagramProps {
 /** 用 Mermaid 把流程图源码渲染为 SVG，失败时显示错误信息 */
 export function MermaidDiagram({ code }: MermaidDiagramProps) {
   const { t } = useI18n();
+  const displaySettings = useDisplaySettings();
   const [svg, setSvg] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    ensureInitialized();
-    const id = `mermaid-${Date.now()}-${(seq += 1)}`;
+    const fontSize = getMermaidFontSize('slide', displaySettings.fontSize);
 
-    mermaid
-      .render(id, code)
-      .then((result) => {
+    renderMermaidAsSvg(code, fontSize)
+      .then((nextSvg) => {
         if (cancelled) return;
-        setSvg(normalizeMermaidSvg(result.svg));
+        setSvg(nextSvg);
         setError(null);
       })
       .catch((err: unknown) => {
@@ -73,7 +110,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, displaySettings.fontSize]);
 
   if (error) {
     return (

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { IconButton } from '@/components/Icon';
 import type { ParsedBlock } from '@/core/markdown/parseDeck';
 import type { AnimSpec, BlockType, SlidePatch } from '@/core/model/types';
 import { useI18n } from '@/i18n';
@@ -8,6 +9,9 @@ interface BlockAnimationBarProps {
   blocks: ParsedBlock[];
   patch?: SlidePatch;
   disabled?: boolean;
+  animPanelOpen?: boolean;
+  animPanelDisabled?: boolean;
+  onToggleAnimPanel?: () => void;
   onChange: (blockId: string, anim: AnimSpec | undefined) => void;
 }
 
@@ -54,6 +58,9 @@ export function BlockAnimationBar({
   blocks,
   patch,
   disabled = false,
+  animPanelOpen = false,
+  animPanelDisabled = false,
+  onToggleAnimPanel,
   onChange,
 }: BlockAnimationBarProps) {
   const { t } = useI18n();
@@ -97,6 +104,17 @@ export function BlockAnimationBar({
         />
       )}
       {!selected && <span className="tool-hint">{t('anim.blockHint')}</span>}
+      {onToggleAnimPanel && (
+        <span className="anim-order-toggle">
+          <IconButton
+            name="animation"
+            title={t('stage.animOrderTitle')}
+            active={animPanelOpen}
+            disabled={animPanelDisabled}
+            onClick={onToggleAnimPanel}
+          />
+        </span>
+      )}
     </div>
   );
 }

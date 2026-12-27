@@ -37,6 +37,11 @@ import { exportDeckToPdf } from '@/features/export/exportPdf';
 import { PlayerOverlay } from '@/features/player/PlayerOverlay';
 import { OpenMarkdownDialog } from '@/features/project/OpenMarkdownDialog';
 import { SlideList } from '@/features/slides/SlideList';
+import {
+  toggleLeftPaneHandle,
+  toggleRightPaneHandle,
+  visiblePaneToggles,
+} from '@/features/layout/paneVisibility';
 import { getClipboardImageFile } from '@/hooks/clipboardImage';
 import { useProjectSession } from '@/hooks/useProjectSession';
 import type { ParsedSlide } from '@/core/markdown/parseDeck';
@@ -50,7 +55,13 @@ import {
   subscribePresenterReady,
   toggleDisplaysSwapped,
 } from '@/services/presenter';
-import { isTauri } from '@/services/tauri';
+import {
+  APP_VERSION,
+  displayAppVersion,
+  getAppVersion,
+  isTauri,
+  setWindowTitle,
+} from '@/services/tauri';
 import { SlideStage } from '@/renderer/stage/SlideStage';
 import { buildAnimationRenderMap } from '@/renderer/stage/animation';
 import {
@@ -59,12 +70,11 @@ import {
   pickPptxImportFile,
   readPptxFile,
   rememberMarkdownDirectory,
-  savePastedImage,
+  savePastedAsset,
   writeImportedProject,
 } from '@/services/project';
 import { importPptx } from '@/core/pptx/importPptx';
 import { LOCALE_OPTIONS, useI18n, type MessageKey } from '@/i18n';
-import { setWindowTitle } from '@/services/tauri';
 import { useDeckStore, type SaveState } from '@/stores/deckStore';
 
 function saveStateLabel(saveState: SaveState, t: (key: MessageKey) => string): string {
@@ -165,6 +175,7 @@ export function App() {
 
   // 预览面板与分割栏：默认展开，支持拖拽调整编辑区宽度与一键折叠
   const [previewOpen, setPreviewOpen] = useState(true);
+  const [editorOpen, setEditorOpen] = useState(true);
   const [editorWidth, setEditorWidth] = useState<number | null>(null);
   const [slideListOpen, setSlideListOpen] = useState(true);
   const [slideListWidth, setSlideListWidth] = useState(LIST_COLUMN);
@@ -186,6 +197,7 @@ export function App() {
   const presentationStartRef = useRef(Date.now());
   const [previewNonce, setPreviewNonce] = useState(0);
   const [appTheme, setAppTheme] = useState<'light' | 'dark'>(readInitialAppTheme);
+  const [appVersion, setAppVersion] = useState(() => displayAppVersion(APP_VERSION));
   const [stageZoom, setStageZoom] = useState(100);
   const [stageZoomDraft, setStageZoomDraft] = useState('100');
   const [fitWidthToken, setFitWidthToken] = useState(0);
@@ -635,15 +647,29 @@ export function App() {
   // 应用内文件选择器（从上次路径打开，系统对话框在部分 macOS 版本会忽略 defaultPath）
   const [openPickerVisible, setOpenPickerVisible] = useState(false);
 
-  // 画布布局撤销/重做快捷键（Markdown 编辑器内由编辑器自己处理文本历史）
+  // 画布快捷键：Delete/Backspace 删除选中标注，Ctrl/Cmd+Z/Y 撤销重做（编辑器内由编辑器自己处理）
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (!project || isPlaying || openPickerVisible) return;
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (
+        !project ||
+        isPlaying ||
+        openPickerVisible ||
+        editingBlock !== null ||
+        pdfDialogOpen ||
+        a4DialogOpen
+      ) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (target?.closest('.cm-editor, input, textarea, select, [contenteditable="true"]')) {
         return;
       }
+      if ((event.key === 'Delete' || event.key === 'Backspace') && annotation.selectedIds.length > 0) {
+        event.preventDefault();
+        annotation.deleteSelected();
+        return;
+      }
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === 'z') {
         event.preventDefault();
@@ -656,7 +682,18 @@ export function App() {
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [project, isPlaying, openPickerVisible, undoLayout, redoLayout]);
+  }, [
+    project,
+    isPlaying,
+    openPickerVisible,
+    editingBlock,
+    pdfDialogOpen,
+    a4DialogOpen,
+    annotation.selectedIds,
+    annotation.deleteSelected,
+    undoLayout,
+    redoLayout,
+  ]);
 
   // 页面栏与 Markdown 编辑器联动
   const [editorNavigation, setEditorNavigation] = useState<EditorNavigation | null>(null);
@@ -685,7 +722,7 @@ export function App() {
     if (!workspace) return MAX_EDITOR_WIDTH;
     const contentWidth = workspace.clientWidth - 24;
     const listColumns = (slideListOpen ? slideListWidth : 0) + SPLITTER_COLUMN;
-    const previewColumns = (previewOpen ? MIN_PREVIEW_WIDTH : 0) + SPLITTER_COLUMN;
+    const previewColumns = SPLITTER_COLUMN + (previewOpen ? MIN_PREVIEW_WIDTH : 0);
     return Math.max(
       MIN_EDITOR_WIDTH,
       Math.min(MAX_EDITOR_WIDTH, contentWidth - listColumns - previewColumns),
@@ -693,7 +730,7 @@ export function App() {
   };
 
   const beginResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!previewOpen) return;
+    if (!previewOpen || !editorOpen) return;
     const editorPane = editorPaneRef.current;
     if (!editorPane) return;
     event.preventDefault();
@@ -721,8 +758,9 @@ export function App() {
     const startWidth = slideListWidth;
     const workspace = workspaceRef.current;
     const contentWidth = workspace ? workspace.clientWidth - 24 : 1280;
-    const editorCol =
-      editorWidth ?? Math.round(Math.max(MIN_EDITOR_WIDTH, contentWidth * 0.42));
+    const editorCol = editorOpen
+      ? (editorWidth ?? Math.round(Math.max(MIN_EDITOR_WIDTH, contentWidth * 0.42)))
+      : 0;
     const previewReserve = previewOpen ? MIN_PREVIEW_WIDTH : 0;
     const maxWidth = Math.max(
       MIN_SLIDE_LIST_WIDTH,
@@ -749,12 +787,16 @@ export function App() {
   };
 
   const listColumnWidth = slideListOpen ? slideListWidth : 0;
+  const editorColumn =
+    editorWidth !== null ? `${editorWidth}px` : 'minmax(280px, 42%)';
   const workspaceStyle: CSSProperties = {
-    gridTemplateColumns: previewOpen
-      ? `${listColumnWidth}px ${SPLITTER_COLUMN}px ${
-          editorWidth !== null ? `${editorWidth}px` : 'minmax(280px, 42%)'
-        } ${SPLITTER_COLUMN}px minmax(0, 1fr)`
-      : `${listColumnWidth}px ${SPLITTER_COLUMN}px minmax(0, 1fr) ${SPLITTER_COLUMN}px`,
+    gridTemplateColumns: [
+      `${listColumnWidth}px`,
+      `${SPLITTER_COLUMN}px`,
+      ...(editorOpen ? [previewOpen ? editorColumn : 'minmax(0, 1fr)'] : []),
+      `${SPLITTER_COLUMN}px`,
+      ...(previewOpen || !editorOpen ? ['minmax(0, 1fr)'] : []),
+    ].join(' '),
   };
 
   const slides = deck.slides;
@@ -941,23 +983,26 @@ export function App() {
     setPreviewNonce((value) => value + 1);
   };
 
-  const handleEditorPasteImage = useCallback(async (file: File): Promise<string | null> => {
-    const state = useDeckStore.getState();
-    if (!state.project) {
-      state.showNotice(t('notice.openMdToPaste'));
-      return null;
-    }
-    try {
-      return await savePastedImage(state.project.dir, state.project.assetsDir, file);
-    } catch (error) {
-      state.showNotice(
-        t('notice.pasteFailed', {
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
-      return null;
-    }
-  }, []);
+  const handleEditorPasteAsset = useCallback(
+    async (file: File): Promise<string | null> => {
+      const state = useDeckStore.getState();
+      if (!state.project) {
+        state.showNotice(t('notice.openMdToPaste'));
+        return null;
+      }
+      try {
+        return await savePastedAsset(state.project.dir, state.project.assetsDir, file);
+      } catch (error) {
+        state.showNotice(
+          t('notice.pasteFailed', {
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+        return null;
+      }
+    },
+    [],
+  );
 
   const handleStagePaste = (event: ReactClipboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
@@ -1008,8 +1053,18 @@ export function App() {
   }, [appTheme]);
 
   useEffect(() => {
-    setWindowTitle(t('app.name'));
-  }, [locale, t]);
+    let active = true;
+    void getAppVersion().then((value) => {
+      if (active) setAppVersion(displayAppVersion(value));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setWindowTitle(`${t('app.name')} v${appVersion}`);
+  }, [locale, t, appVersion]);
 
   const hasBanners =
     Boolean(notice) ||
@@ -1032,7 +1087,9 @@ export function App() {
     <main className="app-shell">
       <header className="app-header">
         <div className="app-brand">
-          <h1 className="app-title">{t('app.name')}</h1>
+          <h1 className="app-title">
+            {t('app.name')} <span className="app-version">v{appVersion}</span>
+          </h1>
           <span className="app-subtitle">
             {deck.meta.title ?? t('app.untitledDeck')} · {deck.meta.aspect ?? '16:9'}
           </span>
@@ -1518,6 +1575,7 @@ export function App() {
           </button>
         </div>
 
+        {editorOpen && (
         <section className="pane pane-editor" ref={editorPaneRef}>
           <div className="pane-head">
             <span className="pane-label">
@@ -1561,35 +1619,59 @@ export function App() {
               onCursorOffsetChange={handleEditorCursorOffset}
               onViewportOffsetChange={handleEditorViewportOffset}
               navigation={editorNavigation}
-              onPasteImage={handleEditorPasteImage}
+              onPasteAsset={handleEditorPasteAsset}
               resolveImageSrc={resolveImageSrc}
               appTheme={appTheme}
             />
           </div>
         </section>
+        )}
 
         <div
-          className={previewOpen ? 'pane-splitter' : 'pane-splitter collapsed'}
-          onPointerDown={previewOpen ? beginResize : undefined}
-          title={previewOpen ? t('splitter.resizeTitle') : undefined}
+          className={previewOpen && editorOpen ? 'pane-splitter' : 'pane-splitter collapsed'}
+          onPointerDown={previewOpen && editorOpen ? beginResize : undefined}
+          title={previewOpen && editorOpen ? t('splitter.resizeTitle') : undefined}
         >
           <div className="pane-splitter-bar" />
-          <button
-            type="button"
-            className="pane-splitter-toggle"
-            aria-label={previewOpen ? t('splitter.collapse') : t('splitter.expand')}
-            title={previewOpen ? t('splitter.collapse') : t('splitter.expand')}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={() => setPreviewOpen((open) => !open)}
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              {previewOpen ? (
-                <path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              ) : (
-                <path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              )}
-            </svg>
-          </button>
+          <div className="pane-splitter-handle">
+            {visiblePaneToggles({ editorOpen, previewOpen }).left && (
+              <button
+                type="button"
+                className="pane-splitter-toggle"
+                aria-label={previewOpen ? t('splitter.editorCollapse') : t('splitter.expand')}
+                title={previewOpen ? t('splitter.editorCollapse') : t('splitter.expand')}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={() => {
+                  const next = toggleLeftPaneHandle({ editorOpen, previewOpen });
+                  setEditorOpen(next.editorOpen);
+                  setPreviewOpen(next.previewOpen);
+                }}
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            )}
+            <span className="pane-splitter-divider" aria-hidden="true" />
+            {visiblePaneToggles({ editorOpen, previewOpen }).right && (
+              <button
+                type="button"
+                className="pane-splitter-toggle"
+                aria-label={editorOpen ? t('splitter.collapse') : t('splitter.editorExpand')}
+                title={editorOpen ? t('splitter.collapse') : t('splitter.editorExpand')}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={() => {
+                  const next = toggleRightPaneHandle({ editorOpen, previewOpen });
+                  setEditorOpen(next.editorOpen);
+                  setPreviewOpen(next.previewOpen);
+                }}
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            )}
+          </div>
         </div>
 
         {previewOpen && (
@@ -1618,17 +1700,6 @@ export function App() {
                   title={t('theme.buttonTitle')}
                   active={themeOpen}
                   onClick={() => setThemeOpen(true)}
-                />
-                <IconButton
-                  name="animation"
-                  title={t('stage.animOrderTitle')}
-                  active={animPanelOpen}
-                  disabled={!slide}
-                  onClick={() => {
-                    const next = !animPanelOpen;
-                    setAnimPanelOpen(next);
-                    if (!next) setEditAnimStep(null);
-                  }}
                 />
               </div>
             </div>
@@ -1673,6 +1744,13 @@ export function App() {
                 blocks={slide.blocks}
                 patch={currentPatch}
                 disabled={!layoutWritable}
+                animPanelOpen={animPanelOpen}
+                animPanelDisabled={!slide}
+                onToggleAnimPanel={() => {
+                  const next = !animPanelOpen;
+                  setAnimPanelOpen(next);
+                  if (!next) setEditAnimStep(null);
+                }}
                 onChange={handleBlockAnimChange}
               />
             )}

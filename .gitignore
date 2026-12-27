@@ -6,7 +6,8 @@ dist/
 # Rust / Tauri 编译产物
 src-tauri/target/
 src-tauri/gen/schemas/
-
+# 打包成exe后存放在APP目录下
+APP/
 # 本地工具、缓存与临时文件
 .workbuddy/
 .screenshots/

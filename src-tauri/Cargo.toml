@@ -1,6 +1,6 @@
 [package]
 name = "md-slides"
-version = "2026.12.25"
+version = "2026.12.27"
 description = "Markdown 驱动、可选布局覆盖的幻灯片桌面应用"
 authors = ["朱戈 <wychs@163.com>"]
 edition = "2021"

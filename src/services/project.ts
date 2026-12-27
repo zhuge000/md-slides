@@ -104,21 +104,39 @@ const MIME_EXT: Record<string, string> = {
   'image/webp': 'webp',
   'image/gif': 'gif',
   'image/bmp': 'bmp',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/ogg': 'ogv',
+  'video/quicktime': 'mov',
+  'video/x-m4v': 'm4v',
 };
 
-/** 保存粘贴的图片到项目同名资源目录（不存在则创建），返回项目内相对路径 */
-export async function savePastedImage(
+const EXT_FROM_NAME_RE = /\.(png|jpe?g|webp|gif|bmp|mp4|m4v|webm|ogv|ogg|mov)$/i;
+
+function mediaExtension(blob: Blob): string {
+  const byMime = MIME_EXT[blob.type.toLowerCase()];
+  if (byMime) return byMime;
+  const name = 'name' in blob && typeof blob.name === 'string' ? blob.name : '';
+  const match = EXT_FROM_NAME_RE.exec(name);
+  return match ? match[1].toLowerCase().replace(/^jpeg$/, 'jpg') : 'png';
+}
+
+/** 保存粘贴的图片/视频到项目同名资源目录（不存在则创建），返回项目内相对路径 */
+export async function savePastedAsset(
   dir: string,
   assetsDir: string,
   blob: Blob,
 ): Promise<string> {
   if (!isTauri()) {
-    throw new Error('粘贴图片需要在桌面应用中使用（请通过 pnpm tauri dev 启动）');
+    throw new Error('粘贴图片或视频需要在桌面应用中使用（请通过 pnpm tauri dev 启动）');
   }
-  const ext = MIME_EXT[blob.type.toLowerCase()] ?? 'png';
+  const ext = mediaExtension(blob);
   const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
   return invokeCommand<string>('asset_save_image', { dir, assetsDir, data: bytes, ext });
 }
+
+/** 兼容旧调用名 */
+export const savePastedImage = savePastedAsset;
 
 /** 读取项目内图片并返回 data URL（导出 PPTX 内嵌图片） */
 export function readProjectAssetDataUrl(dir: string, relative: string): Promise<string> {

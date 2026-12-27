@@ -7,6 +7,7 @@ export function createDefaultElement(
   kind: ElementToolKind,
   size: SlideSize,
   existing: SlideElement[],
+  defaultText = '文字标注',
 ): SlideElement {
   const maxZ = existing.reduce((max, element) => Math.max(max, element.z), 0);
   const id = `el_${Date.now().toString(36)}_${existing.length}`;
@@ -68,7 +69,7 @@ export function createDefaultElement(
         y: cy - 40,
         w: 320,
         h: 80,
-        text: '文字标注',
+        text: defaultText,
         style: { fontSize: 30, color: '#e8463a', align: 'left' },
         rotation: 0,
       };

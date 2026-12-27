@@ -1,6 +1,6 @@
 /**
  * Markdown 编辑器的自动预览扩展：
- * 光标/选区所在行保持源码可编辑，其余行替换成渲染后的预览（含图片、表格、代码高亮与公式）。
+ * 光标/选区所在行保持源码可编辑，其余行替换成渲染后的预览（含图片、表格、Mermaid、代码高亮与公式）。
  * 使用 StateField 提供装饰，支持多行代码块/表格的块级替换。
  */
 import { StateField, type EditorState, type Range, type Text } from '@codemirror/state';
@@ -10,12 +10,19 @@ import {
   WidgetType,
   type DecorationSet,
 } from '@codemirror/view';
+import { t } from '@/i18n';
+import {
+  getMermaidFontSize,
+  renderMermaidAsSvg,
+} from '@/renderer/blocks/MermaidDiagram';
 import { renderBlockToHtml } from '@/renderer/blocks/renderBlockHtml';
 
 interface SpecialBlock {
   startLine: number;
   endLine: number;
   source: string;
+  /** 代码围栏语言（如 mermaid） */
+  lang?: string;
 }
 
 interface DocumentAnalysis {
@@ -24,7 +31,7 @@ interface DocumentAnalysis {
   groupedLines: Set<number>;
 }
 
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+const FENCE_RE = /^ {0,3}(`{3,}|~{3,})([^\s`]*)/;
 const FRONTMATTER_KEY_RE = /^[A-Za-z0-9_-]+\s*:/;
 
 function analyzeDocument(doc: Text): DocumentAnalysis {
@@ -65,7 +72,12 @@ function analyzeDocument(doc: Text): DocumentAnalysis {
         }
       }
       const source = doc.sliceString(doc.line(lineNo).from, doc.line(endLine).to);
-      specialBlocks.push({ startLine: lineNo, endLine, source });
+      specialBlocks.push({
+        startLine: lineNo,
+        endLine,
+        source,
+        lang: fence[2]?.toLowerCase() || undefined,
+      });
       for (let cursor = lineNo; cursor <= endLine; cursor += 1) groupedLines.add(cursor);
       lineNo = endLine + 1;
       continue;
@@ -170,12 +182,97 @@ class LivePreviewWidget extends WidgetType {
   }
 }
 
+/** 去掉 Mermaid 代码围栏的首尾行，得到流程图源码 */
+function extractMermaidCode(source: string): string {
+  const lines = source.split('\n');
+  if (lines.length >= 2 && FENCE_RE.test(lines[0])) lines.shift();
+  const last = lines[lines.length - 1];
+  if (lines.length >= 1 && /^ {0,3}(`{3,}|~{3,})\s*$/.test(last)) lines.pop();
+  return lines.join('\n');
+}
+
+/** Mermaid 代码围栏的自动预览：用与幻灯片预览相同的 SVG 渲染，而不是源码高亮 */
+class MermaidLiveWidget extends WidgetType {
+  private cancellers = new Set<() => void>();
+
+  constructor(
+    readonly code: string,
+    readonly fontSize: number,
+  ) {
+    super();
+  }
+
+  eq(other: MermaidLiveWidget): boolean {
+    return (
+      other instanceof MermaidLiveWidget &&
+      other.code === this.code &&
+      other.fontSize === this.fontSize
+    );
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'md-live-widget';
+    const diagram = document.createElement('div');
+    diagram.className = 'mermaid-diagram';
+    const loading = document.createElement('div');
+    loading.className = 'mermaid-loading';
+    loading.textContent = t('mermaid.loading');
+    diagram.appendChild(loading);
+    wrap.appendChild(diagram);
+
+    wrap.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      view.dispatch({
+        selection: { anchor: view.posAtDOM(wrap) },
+        scrollIntoView: true,
+      });
+      view.focus();
+    });
+
+    let cancelled = false;
+    const cancel = () => {
+      cancelled = true;
+    };
+    this.cancellers.add(cancel);
+    void renderMermaidAsSvg(this.code, this.fontSize)
+      .then((svg) => {
+        if (cancelled) return;
+        diagram.innerHTML = svg;
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const error = document.createElement('pre');
+        error.className = 'mermaid-error';
+        error.textContent = t('mermaid.failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+        diagram.replaceChildren(error);
+      })
+      .finally(() => this.cancellers.delete(cancel));
+
+    return wrap;
+  }
+
+  destroy(): void {
+    this.cancellers.forEach((cancel) => cancel());
+    this.cancellers.clear();
+  }
+
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
 function buildDecorations(
   state: EditorState,
   resolveImageSrc?: (src: string) => string,
+  editorFontSize?: number,
 ): DecorationSet {
   const doc = state.doc;
   const analysis = analyzeDocument(doc);
+  const mermaidFontSize = getMermaidFontSize('editor', editorFontSize);
 
   const activeLines = new Set<number>();
   for (const range of state.selection.ranges) {
@@ -195,11 +292,16 @@ function buildDecorations(
       }
     }
     if (activeInside) continue;
-    const html = renderHtmlCached(block.source, resolveImageSrc);
-    if (!html.trim()) continue;
     const from = doc.line(block.startLine).from;
     const to = doc.line(block.endLine).to;
-    const widget = new LivePreviewWidget(html, from);
+    let widget: WidgetType;
+    if (block.lang === 'mermaid') {
+      widget = new MermaidLiveWidget(extractMermaidCode(block.source), mermaidFontSize);
+    } else {
+      const html = renderHtmlCached(block.source, resolveImageSrc);
+      if (!html.trim()) continue;
+      widget = new LivePreviewWidget(html, from);
+    }
     if (block.startLine === block.endLine) {
       decorations.push(Decoration.replace({ widget }).range(from, to));
     } else {
@@ -221,14 +323,17 @@ function buildDecorations(
 }
 
 /** 创建自动预览扩展；resolveImageSrc 用于把图片相对路径转成可加载地址 */
-export function createLivePreviewExtension(resolveImageSrc?: (src: string) => string) {
+export function createLivePreviewExtension(
+  resolveImageSrc?: (src: string) => string,
+  editorFontSize?: number,
+) {
   return StateField.define<DecorationSet>({
     create(state) {
-      return buildDecorations(state, resolveImageSrc);
+      return buildDecorations(state, resolveImageSrc, editorFontSize);
     },
     update(decorations, transaction) {
       if (transaction.docChanged || transaction.selection) {
-        return buildDecorations(transaction.state, resolveImageSrc);
+        return buildDecorations(transaction.state, resolveImageSrc, editorFontSize);
       }
       return decorations;
     },

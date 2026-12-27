@@ -73,7 +73,7 @@ function StyleFields({ aspect, theme, font, onAspect, onTheme, onFont }: StyleFi
               className={aspect === value ? 'deck-choice is-active' : 'deck-choice'}
               onClick={() => onAspect(value)}
             >
-              {value === '16:9' ? '16:9 宽屏' : '4:3 标准'}
+              {value}
             </button>
           ))}
         </div>

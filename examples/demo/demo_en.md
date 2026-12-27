@@ -1,14 +1,19 @@
 ---
 title: MD Slides · Demo & Syntax Tutorial
-theme: dark
+theme: ocean
 aspect: 16:9
 font: sans
 ---
-# MD Slides
+
+## MD Slides
 
 **Write slides in Markdown, override the layout when you need to, export to any format.**
 
-Edit on the left, preview on the right. This `demo.en.md` is at once a product introduction, a Markdown syntax tutorial, and a real presentation deck.
+Edit on the left, preview on the right. This `demo_en.md` is at once a product introduction, a Markdown syntax tutorial, and a real presentation deck.
+
+New to Markdown? Use the buttons in the MD pane's top toolbar to apply formatting without memorizing syntax.
+
+The MD pane offers an editing mode and a live-preview mode for hand-written editing and instant preview.
 
 ---
 
@@ -35,7 +40,7 @@ A `---` on its own line starts a new slide; YAML wrapped in `---` at the top is 
 
 This line has **bold**, *italic* and ~~strikethrough~~ — what you write is what you get.
 
-The top bar switches the app's light/dark theme and the UI language (中文 / English / 日本語); the slide palette itself comes from frontmatter.
+The top bar switches the app's light/dark theme and the UI language (中文 / English / 日本語 built in; add more by providing a matching JSON dictionary under `src/i18n/locales/`); the slide palette itself comes from frontmatter.
 
 ---
 
@@ -54,7 +59,7 @@ The top bar switches the app's light/dark theme and the UI language (中文 / En
 3. Present or export
 
 - [x] GFM supported
-- [ ] Try rewriting one of the paragraphs below
+- [ ] Use the font size control in the MD pane to fit content that overflows a slide
 
 ---
 
@@ -110,6 +115,12 @@ $$
 \int_0^1 x^2 \, dx = \frac{1}{3}
 $$
 
+
+
+
+
+
+
 When exporting PDF, PNG or PPTX, formulas are rasterized or drawn as vectors along with the slide — no network needed.
 
 ---
@@ -139,6 +150,13 @@ The diagram block can be dragged as a whole and resized proportionally from its 
 
 ![Animated GIF](demo_assets/motion.gif)
 
+
+
+
+
+
+
+
 Drag an image to promote it into a free element, then move, rotate or crop it; the element stays linked to its original Markdown image.
 
 ---
@@ -151,7 +169,7 @@ Markdown accepts raw HTML: `<video>` becomes a playable clip and relative addres
 
 <video src="demo_assets/video_silent.mp4" controls width="480"></video>
 
-> The first clip has an audio track, the second is silent. **Leave a blank line between `<video>` tags** so each one can be dragged and resized independently in the preview. Tip: if the preview does not follow your Markdown edits, the slide may be frozen — use "Re-flow from Markdown" in the preview toolbar.
+> The first clip has an audio track, the second is silent. **Leave a blank line between `<video>` tags** so each one can be dragged and resized independently in the preview; the two clips on this slide are arranged side by side in `demo_layout.json` — try dragging one. Tip: if the preview does not follow your Markdown edits, the slide may be frozen — use "Re-flow from Markdown" in the preview toolbar.
 
 ---
 
@@ -172,7 +190,7 @@ A slide you drag becomes "frozen": the layout file stores coordinates and annota
 
 Element effects support appear / fade / flyIn / wipe / zoom, triggered by click / after / with.
 
-> Use `←` `→` or Space to advance, `Esc` to quit; move the pointer to any screen edge to slide out the toolbar, or right-click.
+> Use `←` `→` or Space to advance, `Esc` to quit; move the pointer to any screen edge to slide out the toolbar (pointer, pen, laser pointer and timer), or right-click.
 
 Presenter view is off by default; only with two displays and the top-bar checkbox checked does the second window open, and a single button swaps the displays if they were detected the wrong way round.
 
@@ -188,7 +206,7 @@ Presenter view is off by default; only with two displays and the top-bar checkbo
 | Per-slide images or a full bundle | Export PNG / ZIP |
 | Bring an existing deck back to md | Import PPTX |
 
-A4 printing ignores layout overrides and animations and flows only the Markdown preview content; a page-flip preview is available before exporting.
+PDF export offers high-resolution raster (best compatibility) and vector text (selectable and searchable). A4 printing ignores layout overrides and animations and flows only the Markdown preview content; its print preview supports wheel zoom and drag panning.
 
 ---
 

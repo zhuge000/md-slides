@@ -48,7 +48,7 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
         <div className="deck-dialog-body">
           <div className="about-brand">
             <span className="about-name">{t('app.name')}</span>
-            <span className="about-version">{version}</span>
+            <span className="about-version">v{version}</span>
           </div>
           <dl className="about-list">
             <div>

@@ -71,12 +71,25 @@ const ICONS: Record<IconName, ReactNode> = {
   layerForward: <path d="M3 7h14M3 12h14M10 9v7M7.5 13.5 10 16l2.5-2.5" />,
   layerFront: <path d="M3 5h14M3 9h14M3 14h14M10 12v5M7.5 14.5 10 17l2.5-2.5" />,
   inlineCode: <path d="M7 6 3 10l4 4M13 6l4 4-4 4M11.5 4.5l-3 11" />,
-  link: <g transform="rotate(-45 10 10)"><rect x="2" y="7.5" width="9" height="5" rx="2.5" /><rect x="9" y="7.5" width="9" height="5" rx="2.5" /></g>,
+  link: <><circle cx="7.4" cy="10" r="4.4" /><circle cx="12.6" cy="10" r="4.4" /></>,
   body: <path d="M3 5h14M3 10h14M3 15h9" />,
-  quote: <path d="M4 5h5v5H6.5C6.5 12 6 13 4 14M11 5h5v5h-2.5c0 2-.5 3-2.5 4" />,
+  quote: (
+    <>
+      <path d="M1.6 4.5h2v2c0 .9-.4 1.6-1.3 1.9M4.2 4.5h2v2c0 .9-.4 1.6-1.3 1.9" />
+      <path d="m8.5 5.5 3.6 4.5-3.6 4.5" />
+      <path d="M14.2 4.5h2v2c0 .9-.4 1.6-1.3 1.9M16.8 4.5h2v2c0 .9-.4 1.6-1.3 1.9" />
+    </>
+  ),
   bulletList: <path d="M3 5.5h1M7 5.5h10M3 10h1M7 10h10M3 14.5h1M7 14.5h10" />,
   orderedList: <path d="M3 4.5h1.5V8M3 8h2M7 5.5h10M3 12.5h1.5l-1.5 2h2M7 14.5h10" />,
-  taskList: <path d="M3 5h2.5l1 1.5L9 4M10.5 5.5h6.5M3 11h2.5l1 1.5L9 10M10.5 11.5h6.5" />,
+  taskList: (
+    <>
+      <rect x="3" y="4" width="6" height="6" rx="1" />
+      <path d="M12 7h5" />
+      <rect x="3" y="11" width="6" height="6" rx="1" />
+      <path d="M12 14h5" />
+    </>
+  ),
   codeBlock: <><rect x="2.5" y="3.5" width="15" height="13" rx="1.5" /><path d="M7.5 8 5 10l2.5 2M12.5 8 15 10l-2.5 2" /></>,
   eye: <><path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5Z" /><circle cx="10" cy="10" r="2.2" /></>,
   pencil: <path d="M13.5 3.5 16.5 6.5 6.5 16.5H3.5v-3L13.5 3.5ZM12 5l3 3" />,
@@ -96,11 +109,26 @@ const ICONS: Record<IconName, ReactNode> = {
   pagePptx: <><path d="M4 2.5h8.5l4 4V17.5H4Z" /><path d="M12.5 2.5v4h4" /><text x="10" y="14" textAnchor="middle" fontSize="9.5" fontWeight="700" fontFamily="sans-serif" fill="currentColor" stroke="none">P</text></>,
   upload: <path d="M10 13V3M6.5 6.5 10 3l3.5 3.5M3.5 13v3a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-3" />,
   swap: <path d="M3 7h13m-3.5-3.5L16 7l-3.5 3.5M17 13H4m3.5-3.5L4 13l3.5 3.5" />,
-  refresh: <path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6M16.5 3v3.5H13" />,
+  refresh: (
+    <>
+      <path d="M4 2.5h8l4 4v11H4Z" />
+      <path d="M12 2.5v4h4" />
+      <path d="M7.2 12a2.8 2.8 0 0 1 5.6 0M11.2 10.8 12.8 12l-1.6 1.2" />
+      <path d="M12.8 12a2.8 2.8 0 0 1-5.6 0M8.8 13.2 7.2 12l1.6-1.2" />
+    </>
+  ),
   layoutFlow: <><path d="M3 4.5h14M3 9h8M3 13.5h14" /><path d="M12 7.5h5m-2-2 2 2-2 2" /></>,
   notes: <path d="M4 3.5h12v13H4ZM7 7h6M7 10h6M7 13h4" />,
   animation: <path d="M3 5h9M3 10h14M3 15h7M14 4l3 2.5-3 2.5Z" />,
-  assets: <><rect x="3" y="3.5" width="14" height="13" rx="1.5" /><path d="M3 12l4-4 3 3 3-3 4 4" /><circle cx="7" cy="7" r="1" /></>,
+  assets: (
+    <>
+      <path d="M10 2.2v6.8" />
+      <path d="M6.2 9h7.6" />
+      <path d="M6.2 9 3.2 17.2h13.6L13.8 9" />
+      <path d="M7.4 12v4.2M10 11.8v5.4M12.6 12v4.2" />
+      <path d="M16.8 5.4v2.4M15.6 6.6h2.4M17.4 10v1.6M16.6 10.8h1.6" />
+    </>
+  ),
   theme: <><path d="M10 3a7 7 0 1 0 0 14h1.2a1.6 1.6 0 0 0 1.6-1.6c0-.5-.4-.9-.9-.9h-1.1a1.4 1.4 0 0 1 0-2.8h2.8A3.4 3.4 0 0 0 17 8.3C17 5.3 13.9 3 10 3Z" /><circle cx="6.5" cy="9" r="0.9" /><circle cx="8.5" cy="6" r="0.9" /><circle cx="12" cy="6" r="0.9" /></>,
   duplicate: <><rect x="6" y="6" width="11" height="11" rx="1.5" /><path d="M13 6V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h2" /></>,
   chevronUp: <path d="M5 12.5 10 7.5l5 5" />,

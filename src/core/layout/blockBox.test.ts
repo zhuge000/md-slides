@@ -57,6 +57,26 @@ describe('blockBox', () => {
     expect(boxes.mermaid).toBeDefined();
   });
 
+  it('同页新增冻结块时保留已有其他块坐标，只清理不存在的孤儿块', () => {
+    const existing = {
+      video: { x: 505, y: 282, w: 480, h: 270 },
+      quote: { x: 80, y: 560, w: 1120, h: 90, style: { fontSize: 20 } },
+    };
+    const boxes = buildFrozenBoxes(
+      ['heading', 'video', 'video2', 'quote'],
+      {
+        heading: { x: 80, y: 64, w: 1120, h: 57 },
+        video2: { x: 20, y: 282, w: 460, h: 270 },
+        quote: { x: 80, y: 560, w: 1120, h: 90 },
+      },
+      { ...existing, stale: { x: 1, y: 1, w: 10, h: 10 } },
+    );
+    expect(boxes.video).toEqual(existing.video);
+    expect(boxes.quote).toEqual(existing.quote);
+    expect(boxes.video2).toEqual({ x: 20, y: 282, w: 460, h: 270 });
+    expect(boxes.stale).toBeUndefined();
+  });
+
   it('resolveFrozenBoxes 只保留浮动元素坐标，文字块恢复 Markdown 流式排版', () => {
     const patch = {
       mode: 'frozen' as const,

@@ -207,9 +207,33 @@ export function SlideElementOverlay({
 }: SlideElementOverlayProps) {
   const { t } = useI18n();
   const rootRef = useRef<HTMLDivElement>(null);
+  const textEditorRef = useRef<HTMLTextAreaElement>(null);
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [flowRects, setFlowRects] = useState<Record<string, OverlayRect>>({});
   const [flowTableRects, setFlowTableRects] = useState<Record<string, OverlayRect>>({});
   const flowKey = flowImages.map((image) => image.key).join('|');
+
+  useEffect(() => {
+    if (!editingTextId) return;
+    const editor = textEditorRef.current;
+    if (editor) {
+      editor.focus();
+      editor.select();
+    }
+  }, [editingTextId]);
+
+  useEffect(() => {
+    if (editingTextId && !elements.some((element) => element.id === editingTextId)) {
+      setEditingTextId(null);
+      onGestureEnd?.();
+    }
+  }, [editingTextId, elements, onGestureEnd]);
+
+  const stopEditingText = () => {
+    if (editingTextId === null) return;
+    setEditingTextId(null);
+    onGestureEnd?.();
+  };
   const flowTableKey = tableBlocks
     .filter((target) => !target.box || target.kind === 'mermaid')
     .map((target) => target.blockId)
@@ -440,6 +464,7 @@ export function SlideElementOverlay({
   };
 
   const beginElementPointerDown = (event: ReactPointerEvent, element: SlideElement) => {
+    if (editingTextId !== null) stopEditingText();
     if (event.shiftKey || event.metaKey || event.ctrlKey) {
       event.preventDefault();
       event.stopPropagation();
@@ -669,6 +694,9 @@ export function SlideElementOverlay({
       : [];
   const cropTarget =
     selected && selected.type === 'image' && selected.id === cropElementId ? selected : null;
+  const editingTextElement =
+    editingTextId !== null ? elements.find((element) => element.id === editingTextId) : undefined;
+  const editingText = editingTextElement?.type === 'text' ? editingTextElement : null;
   const selectedTable =
     tableBlocks.find((target) => target.blockId === selectedTableId) ?? null;
   const selectedTableRect = selectedTable ? tableRect(selectedTable) : undefined;
@@ -795,6 +823,7 @@ export function SlideElementOverlay({
             strokeWidth={16 / Math.max(scale, 0.05)}
             style={{ pointerEvents: 'stroke', cursor: 'move' }}
             onPointerDown={(event) => beginElementPointerDown(event, element)}
+            onDoubleClick={(event) => event.stopPropagation()}
           />
         ))}
       </svg>
@@ -811,7 +840,16 @@ export function SlideElementOverlay({
             height: element.h,
             transform: element.rotation ? `rotate(${element.rotation}deg)` : undefined,
           }}
+          title={element.type === 'text' ? t('annotate.doubleClickText') : undefined}
           onPointerDown={(event) => beginElementPointerDown(event, element)}
+          onDoubleClick={(event) => {
+            event.stopPropagation();
+            if (element.type !== 'text') return;
+            event.preventDefault();
+            onGestureStart?.();
+            onSelect(element.id);
+            setEditingTextId(element.id);
+          }}
         />
       ))}
 
@@ -1000,6 +1038,40 @@ export function SlideElementOverlay({
             );
           })}
         </>
+      )}
+
+      {/* 文字标注就地编辑：输入实时写入 layout.json，不改 Markdown；双击可反复编辑 */}
+      {editingText && (
+        <textarea
+          ref={textEditorRef}
+          className="element-text-editor"
+          value={editingText.text}
+          style={{
+            left: editingText.x,
+            top: editingText.y,
+            width: editingText.w,
+            height: editingText.h,
+            fontSize: editingText.style?.fontSize ?? 30,
+            color: editingText.style?.color ?? '#1f2937',
+            textAlign: editingText.style?.align ?? 'left',
+            transform: editingText.rotation ? `rotate(${editingText.rotation}deg)` : undefined,
+          }}
+          onChange={(event) => {
+            const nextText = event.target.value;
+            onChange(editingText.id, { ...editingText, text: nextText });
+          }}
+          onBlur={stopEditingText}
+          onPointerDown={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === 'Escape' || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
+              event.preventDefault();
+              stopEditingText();
+              textEditorRef.current?.blur();
+            }
+          }}
+        />
       )}
     </div>
   );
