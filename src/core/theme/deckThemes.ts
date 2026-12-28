@@ -200,6 +200,30 @@ export function resolveDeckFont(id: string | undefined): DeckFont {
   return DECK_FONTS.find((font) => font.id === id) ?? DECK_FONTS[0];
 }
 
+const LAST_THEME_KEY = 'md-slides:last-deck-theme';
+const LAST_FONT_KEY = 'md-slides:last-deck-font';
+
+/** 记住最近一次使用的主题与字体，供导入 PPTX / 新建文稿沿用 */
+export function rememberDeckStyle(theme: string, font: string): void {
+  try {
+    localStorage.setItem(LAST_THEME_KEY, theme);
+    localStorage.setItem(LAST_FONT_KEY, font);
+  } catch {
+    // 存储不可用时不影响正常编辑
+  }
+}
+
+export function getRememberedDeckStyle(): { theme?: string; font?: string } {
+  try {
+    return {
+      theme: localStorage.getItem(LAST_THEME_KEY) ?? undefined,
+      font: localStorage.getItem(LAST_FONT_KEY) ?? undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
 /** 生成挂载在 .stage-canvas 上的主题 CSS 变量 */
 export function deckThemeStyle(themeId?: string, fontId?: string): CSSProperties {
   const theme = resolveDeckTheme(themeId);

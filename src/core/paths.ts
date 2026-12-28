@@ -8,6 +8,24 @@ export function isExternalUrl(src: string): boolean {
   return /^(?:[a-zA-Z][a-zA-Z\d+.-]*:|\/\/)/.test(src.trim());
 }
 
+/**
+ * 把渲染层/URI 形式的资源路径还原为文件系统相对路径。
+ *
+ * Markdown → hast 会经 micromark 的 normalizeUri 把非 ASCII 字符（中文、全角符号等）
+ * 百分号编码；而项目资源在磁盘上是 UTF-8 原文，且 convertFileSrc 还会再编码一次。
+ * 若不还原，中文路径会变成双重编码地址，且无法与按原文收集的 data URL 缓存键匹配。
+ * 只解码一次（跳过已有编码序列是 normalizeUri 的职责），解码失败时保留原值。
+ */
+export function decodeAssetUriPath(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed || !/%[0-9a-fA-F]{2}/.test(trimmed)) return trimmed;
+  try {
+    return decodeURIComponent(trimmed);
+  } catch {
+    return trimmed;
+  }
+}
+
 /** 统一使用正斜杠，并去掉开头的 `./` 与多余斜杠 */
 function normalizeRelative(relative: string): string {
   return relative

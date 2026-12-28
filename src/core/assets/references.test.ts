@@ -52,6 +52,16 @@ describe('asset references', () => {
     expect(analyzeAssets('demo_assets', [], refs).missing).toContain('demo_assets/clip.mp4');
   });
 
+  it('中文路径以 URI 编码形式引用时仍与磁盘文件一致', () => {
+    const refs = collectImageReferences(
+      '# 页\n\n![封面](<a_朱戈_培训_assets/%E5%B0%81%E9%9D%A2.png>)\n',
+    );
+    expect(refs).toEqual(['a_朱戈_培训_assets/封面.png']);
+    const result = analyzeAssets('a_朱戈_培训_assets', ['a_朱戈_培训_assets/封面.png'], refs);
+    expect(result.unused).toEqual([]);
+    expect(result.missing).toEqual([]);
+  });
+
   it('识别未引用文件与缺失引用', () => {
     const result = analyzeAssets(
       'demo_assets',

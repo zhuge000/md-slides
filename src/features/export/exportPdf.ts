@@ -3,6 +3,7 @@
  * - raster：高分辨率光栅化后写入 PDF，兼容性最好；
  * - vector：文字使用 PDF 标准中文字体保留为可选中文本，形状与线条为矢量绘制。
  */
+import { isSlideHidden } from '@/core/markdown/parseDeck';
 import { buildRasterPdf } from '@/core/pdf/rasterPdf';
 import type { SlideScene } from '@/core/pptx/scene';
 import { resolveProjectAssetSrc } from '@/services/assets';
@@ -31,7 +32,9 @@ function defaultPdfName(markdownFile: string | null, title: string | undefined):
 export async function exportDeckToPdf(input: PdfExportInput): Promise<ExportResult | null> {
   const { deck, slideSize, layout, projectDir, markdownFile, theme, font, onProgress } = input;
   const mode = input.mode ?? 'raster';
-  const slides = deck.slides;
+  const slides = deck.slides
+    .map((slide, index) => ({ slide, index }))
+    .filter(({ index }) => !isSlideHidden(deck.meta, index));
   if (slides.length === 0) {
     throw new Error('当前没有可导出的页面');
   }
@@ -44,10 +47,11 @@ export async function exportDeckToPdf(input: PdfExportInput): Promise<ExportResu
   const warnings: string[] = [];
   const scenes: SlideScene[] = [];
 
-  for (let index = 0; index < total; index += 1) {
-    onProgress?.(index + 1, total, `正在生成第 ${index + 1} / ${total} 页 PDF…`);
+  for (let position = 0; position < total; position += 1) {
+    const { slide, index } = slides[position];
+    onProgress?.(position + 1, total, `正在生成第 ${position + 1} / ${total} 页 PDF…`);
     const scene = await captureSlideScene({
-      slide: slides[index],
+      slide,
       size: slideSize,
       patch: layout.slides[String(index)],
       projectDir,

@@ -7,7 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 /** 与 Cargo.toml / tauri.conf.json / package.json 保持一致 */
-export const APP_VERSION = '2026.12.27';
+export const APP_VERSION = '2026.12.28';
 
 export function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;

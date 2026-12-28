@@ -11,7 +11,8 @@ import { buildAnimationSteps } from '@/core/anim/sequence';
 import { resolveFrozenBoxes } from '@/core/layout/blockBox';
 import { planSlideImageHiding } from '@/core/layout/imagePlan';
 import { countVideoTags, isVideoBlock } from '@/core/layout/videoBlocks';
-import { findSlideIndexAtOffset } from '@/core/markdown/parseDeck';
+import { findSlideIndexAtOffset, getVisibleSlideIndices, isSlideHidden } from '@/core/markdown/parseDeck';
+import { updateHiddenSlides } from '@/core/markdown/frontmatter';
 import type { ExportResult } from '@/features/export/exportPptx';
 import { A4PrintPreview } from '@/features/export/A4PrintPreview';
 import { exportA4PrintPdf, layoutA4Document, type A4PrintDocument } from '@/features/export/a4Print';
@@ -74,8 +75,10 @@ import {
   writeImportedProject,
 } from '@/services/project';
 import { importPptx } from '@/core/pptx/importPptx';
+import { getRememberedDeckStyle } from '@/core/theme/deckThemes';
 import { LOCALE_OPTIONS, useI18n, type MessageKey } from '@/i18n';
 import { useDeckStore, type SaveState } from '@/stores/deckStore';
+import { useFoldStore } from '@/stores/foldStore';
 
 function saveStateLabel(saveState: SaveState, t: (key: MessageKey) => string): string {
   switch (saveState) {
@@ -114,7 +117,9 @@ const SPLITTER_COLUMN = 16;
 const MIN_EDITOR_WIDTH = 280;
 const MIN_PREVIEW_WIDTH = 320;
 const MIN_SLIDE_LIST_WIDTH = 160;
-const MAX_SLIDE_LIST_WIDTH = 420;
+/** 页面栏拖宽时，MD 与预览窗格至少保留的可操作宽度 */
+const MIN_COMPANION_WIDTH = 160;
+const MAX_SLIDE_LIST_RATIO = 0.8;
 const MAX_EDITOR_WIDTH = 900;
 
 /**
@@ -143,8 +148,17 @@ export function App() {
   const displaySettings = useDisplaySettings();
   const setMarkdown = useDeckStore((state) => state.setMarkdown);
   const moveSlide = useDeckStore((state) => state.moveSlide);
+  const moveSlides = useDeckStore((state) => state.moveSlides);
   const duplicateSlide = useDeckStore((state) => state.duplicateSlide);
   const deleteSlide = useDeckStore((state) => state.deleteSlide);
+  const deleteSlides = useDeckStore((state) => state.deleteSlides);
+  const collapsedChapters = useFoldStore((state) => state.collapsedChapters);
+  const collapsedPages = useFoldStore((state) => state.collapsedPages);
+  const galaxyCollapsedChapters = useFoldStore((state) => state.galaxyCollapsedChapters);
+  const foldLinkWithEditor = useFoldStore((state) => state.linkWithEditor);
+  const toggleGalaxyChapter = useFoldStore((state) => state.toggleGalaxyChapter);
+  const setFoldCollapsed = useFoldStore((state) => state.setCollapsed);
+  const setFoldLinkWithEditor = useFoldStore((state) => state.setLinkWithEditor);
   const restoreBackup = useDeckStore((state) => state.restoreBackup);
   const selectSlide = useDeckStore((state) => state.selectSlide);
   const nextSlide = useDeckStore((state) => state.nextSlide);
@@ -256,9 +270,13 @@ export function App() {
       const targetName = target.split(/[\\/]/).pop() ?? `${stem}.md`;
       const targetStem = targetName.replace(/\.md$/i, '');
       const bytes = await readPptxFile(source);
+      const currentMeta = useDeckStore.getState().deck.meta;
+      const remembered = getRememberedDeckStyle();
       const result = await importPptx(bytes, {
         title: stem,
         assetsDirName: `${targetStem}_assets`,
+        theme: currentMeta.theme ?? remembered.theme,
+        font: currentMeta.font ?? remembered.font,
       });
       await writeImportedProject(
         target,
@@ -544,7 +562,10 @@ export function App() {
         })),
       }) as unknown as ParsedSlide;
     const plainSlide = toPlainSlide(slide);
-    const nextSlide = state.deck.slides[state.currentSlide + 1];
+    const visible = getVisibleSlideIndices(state.deck);
+    const position = visible.indexOf(state.currentSlide);
+    const nextIndex = position >= 0 ? (visible[position + 1] ?? -1) : -1;
+    const nextSlide = nextIndex >= 0 ? state.deck.slides[nextIndex] : undefined;
     const titleOf = (candidate: ParsedSlide | undefined): string => {
       if (!candidate) return '';
       const block =
@@ -558,14 +579,14 @@ export function App() {
         .slice(0, 60);
     };
     const patch = state.layout.slides[String(state.currentSlide)];
-    const nextPatch = state.layout.slides[String(state.currentSlide + 1)];
+    const nextPatch = nextIndex >= 0 ? state.layout.slides[String(nextIndex)] : undefined;
     const stepCount = buildAnimationSteps(slide, patch).length;
     void emitPresenterState({
       slide: plainSlide,
       size: state.slideSize,
       patch,
-      index: state.currentSlide,
-      total: state.deck.slides.length,
+      index: position >= 0 ? position : state.currentSlide,
+      total: visible.length,
       step: state.playStep,
       stepCount,
       notes: patch?.notes ?? '',
@@ -724,7 +745,7 @@ export function App() {
     const listColumns = (slideListOpen ? slideListWidth : 0) + SPLITTER_COLUMN;
     const previewColumns = SPLITTER_COLUMN + (previewOpen ? MIN_PREVIEW_WIDTH : 0);
     return Math.max(
-      MIN_EDITOR_WIDTH,
+      MIN_COMPANION_WIDTH,
       Math.min(MAX_EDITOR_WIDTH, contentWidth - listColumns - previewColumns),
     );
   };
@@ -737,8 +758,9 @@ export function App() {
     const startX = event.clientX;
     const startWidth = editorPane.getBoundingClientRect().width;
     const maxWidth = maxEditorWidth();
+    const minWidth = Math.min(MIN_EDITOR_WIDTH, maxWidth);
     const handleMove = (moveEvent: PointerEvent) => {
-      const next = Math.min(maxWidth, Math.max(MIN_EDITOR_WIDTH, startWidth + (moveEvent.clientX - startX)));
+      const next = Math.min(maxWidth, Math.max(minWidth, startWidth + (moveEvent.clientX - startX)));
       setEditorWidth(Math.round(next));
     };
     const handleUp = () => {
@@ -758,15 +780,13 @@ export function App() {
     const startWidth = slideListWidth;
     const workspace = workspaceRef.current;
     const contentWidth = workspace ? workspace.clientWidth - 24 : 1280;
-    const editorCol = editorOpen
-      ? (editorWidth ?? Math.round(Math.max(MIN_EDITOR_WIDTH, contentWidth * 0.42)))
-      : 0;
-    const previewReserve = previewOpen ? MIN_PREVIEW_WIDTH : 0;
+    const editorReserve = editorOpen ? MIN_COMPANION_WIDTH : 0;
+    const previewReserve = previewOpen ? MIN_COMPANION_WIDTH : 0;
     const maxWidth = Math.max(
       MIN_SLIDE_LIST_WIDTH,
       Math.min(
-        MAX_SLIDE_LIST_WIDTH,
-        contentWidth - editorCol - previewReserve - SPLITTER_COLUMN * 2,
+        Math.round(contentWidth * MAX_SLIDE_LIST_RATIO),
+        contentWidth - editorReserve - previewReserve - SPLITTER_COLUMN * 2,
       ),
     );
     const handleMove = (moveEvent: PointerEvent) => {
@@ -775,6 +795,14 @@ export function App() {
         Math.max(MIN_SLIDE_LIST_WIDTH, startWidth + (moveEvent.clientX - startX)),
       );
       setSlideListWidth(Math.round(next));
+      // 页面栏扩展超过剩余空间时同步收缩 MD 编辑区，避免网格总宽溢出
+      if (editorOpen && editorWidth !== null) {
+        const editorMax = Math.max(
+          MIN_COMPANION_WIDTH,
+          contentWidth - next - SPLITTER_COLUMN * 2 - previewReserve,
+        );
+        if (editorWidth > editorMax) setEditorWidth(Math.round(editorMax));
+      }
     };
     const handleUp = () => {
       window.removeEventListener('pointermove', handleMove);
@@ -801,6 +829,8 @@ export function App() {
 
   const slides = deck.slides;
   const safeIndex = Math.min(currentSlide, slides.length - 1);
+  const visibleIndices = getVisibleSlideIndices(deck);
+  const playPosition = Math.max(0, visibleIndices.indexOf(safeIndex));
   const slide = slides[safeIndex];
   const currentPatch = layout.slides[String(safeIndex)];
   const playSteps = useMemo(
@@ -966,6 +996,14 @@ export function App() {
       return;
     }
     selectSlide(index);
+  };
+
+  const handleToggleHidden = (index: number) => {
+    const state = useDeckStore.getState();
+    const current = state.deck.meta.hiddenSlides ?? [];
+    const page = index + 1;
+    const next = current.includes(page) ? current.filter((value) => value !== page) : [...current, page];
+    state.setMarkdown(updateHiddenSlides(state.markdown, next));
   };
 
   const handlePreviewPrev = () => {
@@ -1536,7 +1574,9 @@ export function App() {
         {slideListOpen ? (
           <SlideList
             slides={slides}
+            chapters={deck.chapters}
             current={safeIndex}
+            hiddenSlides={deck.meta.hiddenSlides}
             layout={layout}
             slideSize={slideSize}
             resolveImageSrc={resolveImageSrc}
@@ -1544,8 +1584,16 @@ export function App() {
             theme={deck.meta.theme}
             font={deck.meta.font}
             onReorder={moveSlide}
+            onReorderMany={moveSlides}
             onDuplicate={duplicateSlide}
             onDelete={deleteSlide}
+            onDeleteMany={deleteSlides}
+            onToggleHidden={handleToggleHidden}
+            collapsedChapters={collapsedChapters}
+            galaxyCollapsedChapters={galaxyCollapsedChapters}
+            linkWithEditor={foldLinkWithEditor}
+            onToggleChapter={toggleGalaxyChapter}
+            onLinkWithEditorChange={setFoldLinkWithEditor}
           />
         ) : (
           <div className="slide-list-placeholder" aria-hidden="true" />
@@ -1622,6 +1670,9 @@ export function App() {
               onPasteAsset={handleEditorPasteAsset}
               resolveImageSrc={resolveImageSrc}
               appTheme={appTheme}
+              collapsedChapters={collapsedChapters}
+              collapsedPages={collapsedPages}
+              onFoldChange={setFoldCollapsed}
             />
           </div>
         </section>
@@ -1756,7 +1807,11 @@ export function App() {
             )}
             <div className="stage-body">
             <div
-              className="stage-wrap"
+              className={
+                isSlideHidden(deck.meta, safeIndex)
+                  ? 'stage-wrap is-hidden-preview'
+                  : 'stage-wrap'
+              }
               onPointerDown={() => stagePaneRef.current?.focus({ preventScroll: true })}
               onDoubleClick={(event) => {
                 if (editAnimStep !== null) return;
@@ -2118,8 +2173,9 @@ export function App() {
           slide={slide}
           size={slideSize}
           patch={currentPatch}
-          index={safeIndex}
-          total={slides.length}
+          index={playPosition}
+          total={visibleIndices.length}
+          visibleIndices={visibleIndices}
           steps={playSteps}
           step={playStep}
           onNext={handlePlayNext}

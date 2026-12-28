@@ -4,6 +4,7 @@
  */
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { ask, open, save } from '@tauri-apps/plugin-dialog';
+import { decodeAssetUriPath } from '@/core/paths';
 import { invokeCommand, isTauri } from './tauri';
 
 export interface ProjectSnapshot {
@@ -29,6 +30,8 @@ export interface FileChangedPayload {
 
 const LAST_OPEN_DIR_KEY = 'md-slides:last-open-dir';
 const LAST_OPEN_FILE_KEY = 'md-slides:last-open-file';
+const RECENT_FILES_KEY = 'md-slides:recent-files';
+const MAX_RECENT_FILES = 20;
 
 function directoryOf(filePath: string): string | null {
   const slashIndex = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
@@ -39,14 +42,35 @@ function directoryOf(filePath: string): string | null {
   return dir;
 }
 
-/** 记住最近打开的文件与目录，下次打开对话框时作为起始路径 */
+/** 记住最近打开的文件与目录，下次打开对话框时作为起始路径并进入历史记录 */
 export function rememberMarkdownDirectory(filePath: string): void {
   const dir = directoryOf(filePath);
   try {
     localStorage.setItem(LAST_OPEN_FILE_KEY, filePath);
     if (dir) localStorage.setItem(LAST_OPEN_DIR_KEY, dir);
+    const recent = getRecentMarkdownFiles().filter((path) => path !== filePath);
+    recent.unshift(filePath);
+    localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(recent.slice(0, MAX_RECENT_FILES)));
   } catch {
     // 存储不可用时不影响正常打开文件
+  }
+}
+
+/** 最近打开过的 Markdown 文件（按时间倒序） */
+export function getRecentMarkdownFiles(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(RECENT_FILES_KEY) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function clearRecentMarkdownFiles(): void {
+  try {
+    localStorage.removeItem(RECENT_FILES_KEY);
+  } catch {
+    // 忽略存储不可用
   }
 }
 
@@ -140,7 +164,10 @@ export const savePastedImage = savePastedAsset;
 
 /** 读取项目内图片并返回 data URL（导出 PPTX 内嵌图片） */
 export function readProjectAssetDataUrl(dir: string, relative: string): Promise<string> {
-  return invokeCommand<string>('project_read_asset_data_url', { dir, relative });
+  return invokeCommand<string>('project_read_asset_data_url', {
+    dir,
+    relative: decodeAssetUriPath(relative),
+  });
 }
 
 export function startProjectWatch(dir: string, files: string[]): Promise<void> {

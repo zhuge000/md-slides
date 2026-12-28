@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { parseDeck, type ParsedDeck } from '@/core/markdown/parseDeck';
+import { getVisibleSlideIndices, isSlideHidden, parseDeck, type ParsedDeck } from '@/core/markdown/parseDeck';
 import {
   createEmptyLayout,
   parseLayout,
@@ -10,8 +10,10 @@ import { replaceImageReference } from '@/core/assets/references';
 import { rebindLayout } from '@/core/layout/rebind';
 import {
   deleteSlide as deleteSlideOp,
+  deleteSlides as deleteSlidesOp,
   duplicateSlide as duplicateSlideOp,
   moveSlide as moveSlideOp,
+  moveSlides as moveSlidesOp,
   remapLayoutSlides,
 } from '@/core/markdown/pageOps';
 import {
@@ -92,8 +94,11 @@ interface DeckState {
   setSlideNotes: (slideIndex: number, notes: string) => void;
   /** 页面栏操作：拖拽排序 / 复制 / 删除，同步迁移 layout 与当前页 */
   moveSlide: (from: number, to: number) => void;
+  /** 多选整组拖拽：插入到原始 insertBefore 页之前 */
+  moveSlides: (indices: number[], insertBefore: number) => void;
   duplicateSlide: (index: number) => void;
   deleteSlide: (index: number) => void;
+  deleteSlides: (indices: number[]) => void;
   /** 用保存失败时留下的备份快照还原 Markdown */
   restoreBackup: () => void;
   /** 把 Markdown 与布局元素中的某图片路径替换为新路径（资源重新链接） */
@@ -461,6 +466,12 @@ export const useDeckStore = create<DeckState>((set, get) => ({
     if (result) applySlideStructure(get, set, result);
   },
 
+  moveSlides: (indices, insertBefore) => {
+    const state = get();
+    const result = moveSlidesOp(state.markdown, indices, insertBefore);
+    if (result) applySlideStructure(get, set, result);
+  },
+
   duplicateSlide: (index) => {
     const state = get();
     const result = duplicateSlideOp(state.markdown, index);
@@ -470,6 +481,12 @@ export const useDeckStore = create<DeckState>((set, get) => ({
   deleteSlide: (index) => {
     const state = get();
     const result = deleteSlideOp(state.markdown, index);
+    if (result) applySlideStructure(get, set, result);
+  },
+
+  deleteSlides: (indices) => {
+    const state = get();
+    const result = deleteSlidesOp(state.markdown, indices);
     if (result) applySlideStructure(get, set, result);
   },
 
@@ -610,19 +627,26 @@ export const useDeckStore = create<DeckState>((set, get) => ({
 
   nextSlide: () => {
     const { currentSlide, deck } = get();
-    if (currentSlide < deck.slides.length - 1) {
-      set({ currentSlide: currentSlide + 1, playStep: -1 });
-    }
+    let index = currentSlide + 1;
+    while (index < deck.slides.length && isSlideHidden(deck.meta, index)) index += 1;
+    if (index < deck.slides.length) set({ currentSlide: index, playStep: -1 });
   },
 
   prevSlide: () => {
-    const { currentSlide } = get();
-    if (currentSlide > 0) set({ currentSlide: currentSlide - 1, playStep: -1 });
+    const { currentSlide, deck } = get();
+    let index = currentSlide - 1;
+    while (index >= 0 && isSlideHidden(deck.meta, index)) index -= 1;
+    if (index >= 0) set({ currentSlide: index, playStep: -1 });
   },
 
   setPlayStep: (step) => set({ playStep: step }),
 
-  startPlaying: () => set({ isPlaying: true, playStep: -1 }),
+  startPlaying: () => {
+    const { deck, currentSlide } = get();
+    const visible = getVisibleSlideIndices(deck);
+    const start = visible.includes(currentSlide) ? currentSlide : (visible[0] ?? currentSlide);
+    set({ isPlaying: true, playStep: -1, currentSlide: start });
+  },
   stopPlaying: () => set({ isPlaying: false, playStep: -1 }),
 
   openMarkdownFile: async (filePath) => {

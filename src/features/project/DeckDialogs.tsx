@@ -7,6 +7,7 @@ import {
 import {
   DECK_FONTS,
   DECK_THEMES,
+  rememberDeckStyle,
   resolveDeckFont,
   resolveDeckTheme,
 } from '@/core/theme/deckThemes';
@@ -151,6 +152,7 @@ export function NewDeckDialog({ open, onClose }: { open: boolean; onClose: () =>
   const create = async () => {
     setError(null);
     const markdown = createDeckMarkdown({ title: title.trim() || undefined, aspect, theme, font });
+    rememberDeckStyle(theme, font);
     try {
       if (!isTauri()) {
         useDeckStore.getState().setMarkdown(markdown);
@@ -238,6 +240,7 @@ export function ThemeDialog({ open, onClose }: { open: boolean; onClose: () => v
   const apply = () => {
     const state = useDeckStore.getState();
     const next = updateDeckMeta(state.markdown, { aspect, theme, font });
+    rememberDeckStyle(theme, font);
     if (next !== state.markdown) state.setMarkdown(next);
     onClose();
   };

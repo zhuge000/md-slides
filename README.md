@@ -105,4 +105,4 @@ If you would like a macOS / Linux prebuilt release, please leave a comment in Is
 ## Author
 
 - Author: 朱戈 (Zhu Ge) · Email: <wychs@163.com>
-- Developed: 2026-12-25 · Current version: 20261227
+- Developed: 2026-12-25 · Current version: 20261228

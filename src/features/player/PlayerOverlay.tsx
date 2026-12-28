@@ -32,8 +32,10 @@ interface PlayerOverlayProps {
   step: number;
   onNext: () => void;
   onPrev: () => void;
-  /** 跳转到指定页（0 基） */
+  /** 跳转到指定页（0 基原页码） */
   onGoTo?: (index: number) => void;
+  /** 可见页的原索引映射；隐藏页不参与放映与页码跳转 */
+  visibleIndices?: number[];
   onExit: () => void;
   /** 图片相对路径解析器 */
   resolveImageSrc?: (src: string) => string;
@@ -147,6 +149,7 @@ export function PlayerOverlay({
   onNext,
   onPrev,
   onGoTo,
+  visibleIndices,
   onExit,
   resolveImageSrc,
   startedAt,
@@ -154,6 +157,11 @@ export function PlayerOverlay({
   font,
 }: PlayerOverlayProps) {
   const { t } = useI18n();
+  const pageCount = visibleIndices?.length ?? total;
+  const goToPosition = (position: number) => {
+    const clamped = clamp(position, 0, Math.max(0, pageCount - 1));
+    onGoTo?.(visibleIndices ? visibleIndices[clamped] : clamped);
+  };
   const overlayRef = useRef<HTMLDivElement>(null);
   const penDownRef = useRef(false);
   const controlsHoveredRef = useRef(false);
@@ -173,7 +181,7 @@ export function PlayerOverlay({
   const jumpToPage = () => {
     const page = Number.parseInt(pageDraft, 10);
     if (!Number.isFinite(page) || !onGoTo) return;
-    onGoTo(clamp(page - 1, 0, total - 1));
+    goToPosition(page - 1);
   };
 
   const hideControls = () => {
@@ -231,10 +239,10 @@ export function PlayerOverlay({
         onPrev();
       } else if (event.key === 'Home' && onGoTo) {
         event.preventDefault();
-        onGoTo(0);
+        goToPosition(0);
       } else if (event.key === 'End' && onGoTo) {
         event.preventDefault();
-        onGoTo(total - 1);
+        goToPosition(pageCount - 1);
       } else if (event.key.toLowerCase() === 'g' && onGoTo) {
         event.preventDefault();
         setControlsOpen(true);
@@ -244,7 +252,7 @@ export function PlayerOverlay({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [onNext, onPrev, onExit, onGoTo, total]);
+  }, [onNext, onPrev, onExit, onGoTo, goToPosition, pageCount]);
 
   useEffect(() => {
     // 桌面端由原生窗口全屏到观众显示器，避免 HTML 全屏与演讲者多窗口冲突
@@ -337,11 +345,11 @@ export function PlayerOverlay({
     steps.length > 0
       ? t('player.hintWithSteps', {
           index: index + 1,
-          total,
+          total: pageCount,
           step: Math.max(0, step + 1),
           steps: steps.length,
         })
-      : t('player.hint', { index: index + 1, total });
+      : t('player.hint', { index: index + 1, total: pageCount });
 
   return (
     <div
@@ -459,7 +467,7 @@ export function PlayerOverlay({
             ref={pageInputRef}
             type="number"
             min={1}
-            max={total}
+            max={pageCount}
             value={pageDraft}
             aria-label={t('player.goToPage')}
             title={t('player.goToPageTitle')}
@@ -473,7 +481,7 @@ export function PlayerOverlay({
             }}
             onBlur={jumpToPage}
           />
-          <span className="player-page-total">/ {total}</span>
+          <span className="player-page-total">/ {pageCount}</span>
         </span>
       </div>
       <div className="player-hint">{hint}</div>

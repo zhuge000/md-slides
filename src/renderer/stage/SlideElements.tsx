@@ -34,6 +34,20 @@ function dashArray(stroke: StrokeStyle): string | undefined {
   return undefined;
 }
 
+/** 各类 OOXML 箭头端在 10×10 视图框内的形状；起点端水平镜像 */
+function markerPath(head: Exclude<ArrowElement['head'], 'none'>, tail: boolean): string {
+  switch (head) {
+    case 'stealth':
+      return tail ? 'M10,0 L0,5 L10,10 L7.5,5 z' : 'M0,0 L10,5 L0,10 L2.5,5 z';
+    case 'diamond':
+      return 'M0,5 L5,0 L10,5 L5,10 z';
+    case 'oval':
+      return 'M5,0 A5,5 0 1,0 5,10 A5,5 0 1,0 5,0 z';
+    default:
+      return tail ? 'M10,0 L0,5 L10,10 z' : 'M0,0 L10,5 L0,10 z';
+  }
+}
+
 function sanitizeId(id: string): string {
   return id.replace(/[^a-zA-Z0-9_-]/g, '_');
 }
@@ -71,8 +85,8 @@ function renderLine(element: ArrowElement | DividerElement): ReactElement {
   const width = Math.max(Math.abs(x2 - x1), 1);
   const height = Math.max(Math.abs(y2 - y1), 1);
   const markerBase = `el-arrow-${sanitizeId(element.id)}`;
-  const hasHead = element.type === 'arrow' && element.head === 'triangle';
-  const hasTail = element.type === 'arrow' && element.tail === 'triangle';
+  const hasHead = element.type === 'arrow' && element.head !== 'none';
+  const hasTail = element.type === 'arrow' && Boolean(element.tail && element.tail !== 'none');
   return (
     <svg
       key={element.id}
@@ -92,7 +106,13 @@ function renderLine(element: ArrowElement | DividerElement): ReactElement {
             orient="auto"
             markerUnits="strokeWidth"
           >
-            <path d="M0,0 L10,5 L0,10 z" fill={element.stroke.color} />
+            <path
+              d={markerPath(
+                element.type === 'arrow' && element.head !== 'none' ? element.head : 'triangle',
+                false,
+              )}
+              fill={element.stroke.color}
+            />
           </marker>
         )}
         {hasTail && (
@@ -106,7 +126,15 @@ function renderLine(element: ArrowElement | DividerElement): ReactElement {
             orient="auto"
             markerUnits="strokeWidth"
           >
-            <path d="M10,0 L0,5 L10,10 z" fill={element.stroke.color} />
+            <path
+              d={markerPath(
+                element.type === 'arrow' && element.tail && element.tail !== 'none'
+                  ? element.tail
+                  : 'triangle',
+                true,
+              )}
+              fill={element.stroke.color}
+            />
           </marker>
         )}
       </defs>

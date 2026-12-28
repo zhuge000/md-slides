@@ -1,7 +1,7 @@
 {
   "name": "md-slides",
   "private": true,
-  "version": "2026.12.27",
+  "version": "2026.12.28",
   "description": "Markdown 驱动、可选布局覆盖的幻灯片桌面应用",
   "type": "module",
   "scripts": {

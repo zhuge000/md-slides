@@ -1,7 +1,7 @@
 /**
  * 导出流程编排：逐页快照 → 生成 PPTX → 写入用户选择的位置。
  */
-import type { ParsedDeck } from '@/core/markdown/parseDeck';
+import { isSlideHidden, type ParsedDeck } from '@/core/markdown/parseDeck';
 import type { LayoutPatch, SlideSize } from '@/core/model/types';
 import { buildPptx } from '@/core/pptx/buildPptx';
 import { collectDowngradeEffects } from '@/core/pptx/animationXml';
@@ -39,7 +39,9 @@ function defaultExportName(markdownFile: string | null, title: string | undefine
 
 export async function exportDeckToPptx(input: ExportInput): Promise<ExportResult | null> {
   const { deck, slideSize, layout, projectDir, markdownFile, theme, font, onProgress } = input;
-  const slides = deck.slides;
+  const slides = deck.slides
+    .map((slide, index) => ({ slide, index }))
+    .filter(({ index }) => !isSlideHidden(deck.meta, index));
   if (slides.length === 0) {
     throw new Error('当前没有可导出的页面');
   }
@@ -51,10 +53,11 @@ export async function exportDeckToPptx(input: ExportInput): Promise<ExportResult
   const resolveImageSrc = (src: string) => resolveProjectAssetSrc(projectDir, src);
   const scenes: SlideScene[] = [];
 
-  for (let index = 0; index < total; index += 1) {
-    onProgress?.(index + 1, total, `正在测量第 ${index + 1} / ${total} 页…`);
+  for (let position = 0; position < total; position += 1) {
+    const { slide, index } = slides[position];
+    onProgress?.(position + 1, total, `正在测量第 ${position + 1} / ${total} 页…`);
     const scene = await captureSlideScene({
-      slide: slides[index],
+      slide,
       size: slideSize,
       patch: layout.slides[String(index)],
       projectDir,

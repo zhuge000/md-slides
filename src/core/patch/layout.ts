@@ -18,6 +18,7 @@ const DEFAULT_SLIDE_SIZE: SlideSize = { w: 1280, h: 720 };
 const ELEMENT_TYPES = new Set(['shape', 'arrow', 'divider', 'text', 'image', 'table']);
 const ALIGN_VALUES = new Set(['left', 'center', 'right']);
 const DASH_VALUES = new Set(['solid', 'dashed', 'dotted']);
+const ARROW_HEADS = new Set(['none', 'triangle', 'stealth', 'diamond', 'oval']);
 const EFFECT_VALUES = new Set(['appear', 'fade', 'flyIn', 'wipe', 'zoom']);
 const TRIGGER_VALUES = new Set(['click', 'after', 'with']);
 const DIRECTION_VALUES = new Set(['left', 'right', 'up', 'down']);
@@ -152,7 +153,12 @@ function validateElement(value: unknown, index: number): string | null {
       const error = validateStroke(value.stroke);
       if (error) return `${label}.${error}`;
       if (value.type === 'arrow') {
-        if (value.head !== 'none' && value.head !== 'triangle') return `${label}.head 不合法`;
+        if (typeof value.head !== 'string' || !ARROW_HEADS.has(value.head)) {
+          return `${label}.head 不合法`;
+        }
+        if (value.tail !== undefined && (typeof value.tail !== 'string' || !ARROW_HEADS.has(value.tail))) {
+          return `${label}.tail 不合法`;
+        }
       }
       return null;
     }

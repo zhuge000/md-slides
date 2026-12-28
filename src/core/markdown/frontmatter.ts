@@ -41,12 +41,13 @@ export type DeckMetaUpdates = Partial<{
   aspect: '16:9' | '4:3';
   font: string;
   slideNumber: boolean;
+  hiddenSlides: number[];
 }>;
 
 /** 更新 frontmatter 中的文稿元信息；值为 null/undefined 的键会被移除。正文保持不变 */
 export function updateDeckMeta(
   markdown: string,
-  updates: Record<string, string | boolean | null | undefined>,
+  updates: Record<string, string | boolean | number[] | null | undefined>,
 ): string {
   const { body } = splitFrontmatter(markdown);
   const data: Record<string, unknown> = { ...readFrontmatterData(markdown) };
@@ -60,6 +61,14 @@ export function updateDeckMeta(
   const yamlText = stringifyYaml(data, { lineWidth: 0 }).trimEnd();
   const doc = `---\n${yamlText}\n---`;
   return cleanBody ? `${doc}\n${cleanBody}` : `${doc}\n`;
+}
+
+/** 更新 frontmatter 中的隐藏页（1-based 页码）；空数组表示不隐藏任何页 */
+export function updateHiddenSlides(markdown: string, pages: number[]): string {
+  const sorted = Array.from(
+    new Set(pages.filter((page) => Number.isInteger(page) && page >= 1)),
+  ).sort((a, b) => a - b);
+  return updateDeckMeta(markdown, { hiddenSlides: sorted.length > 0 ? sorted : null });
 }
 
 /** 新建演示文稿的初始 Markdown（含元信息与一页示例内容） */
@@ -76,6 +85,6 @@ export function createDeckMarkdown(options: {
     aspect: options.aspect ?? '16:9',
     font: options.font ?? 'sans',
   });
-  const body = `# ${title}\n\n---\n\n## 第二页\n\n- 在这里输入要点\n- 用 \`---\` 分隔页面\n`;
+  const body = `# 演示章节\n\n## ${title}\n\n- 在这里输入要点\n- 用 \`---\` 分隔页面\n\n---\n\n## 第二页\n\n- 一级标题 \`#\` 划分章节，二级标题 \`##\` 作为页面标题\n`;
   return `${header.trimEnd()}\n\n${body}`;
 }

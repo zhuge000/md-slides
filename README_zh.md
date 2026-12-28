@@ -108,4 +108,4 @@ pnpm tauri build --no-bundle # Windows 免安装 exe：src-tauri/target/release/
 ## 作者
 
 - 作者：朱戈 · 邮箱：<wychs@163.com>
-- 开发时间：2026-12-25 · 当前版本：20261227
+- 开发时间：2026-12-25 · 当前版本：20261228

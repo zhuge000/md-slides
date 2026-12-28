@@ -796,8 +796,8 @@ async function mapElements(
               width: element.stroke.width,
               dash: element.stroke.dash,
             },
-          head: element.head === 'triangle',
-          tail: element.tail === 'triangle',
+          head: element.head !== 'none',
+          tail: Boolean(element.tail && element.tail !== 'none'),
         });
         break;
       }

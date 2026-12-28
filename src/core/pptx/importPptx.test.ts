@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { parseDeck } from '@/core/markdown/parseDeck';
+import { getSlideTitle, parseDeck } from '@/core/markdown/parseDeck';
 import { importPptx } from './importPptx';
 
 async function samplePptx(): Promise<Uint8Array> {
@@ -63,7 +63,8 @@ describe('importPptx', () => {
       assetsDirName: 'demo_assets',
     });
     expect(result.slideCount).toBe(1);
-    expect(result.markdown).toContain('# Hello PPTX');
+    expect(result.markdown).toContain('## Hello PPTX');
+    expect(result.markdown.startsWith('---\n')).toBe(true);
     expect(result.markdown).toContain('| 列一 | 列二 |');
     expect(result.markdown).toContain('![](demo_assets/image-1.png)');
     expect(result.assets).toHaveLength(1);
@@ -77,5 +78,190 @@ describe('importPptx', () => {
     expect(patch?.mode).toBe('frozen');
     expect(Object.keys(patch?.boxes ?? {}).length).toBeGreaterThanOrEqual(3);
     expect(patch?.elements?.some((element) => element.type === 'shape')).toBe(true);
+  });
+
+  it('标题排在正文之前，保留隐藏页标记并转义正文中的分页线', async () => {
+    const zip = new JSZip();
+    zip.file(
+      'ppt/presentation.xml',
+      `<?xml version="1.0"?><p:presentation xmlns:p="p" xmlns:r="r">
+        <p:sldIdLst><p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId3"/></p:sldIdLst>
+        <p:sldSz cx="12192000" cy="6858000"/>
+      </p:presentation>`,
+    );
+    zip.file(
+      'ppt/_rels/presentation.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="rels">
+        <Relationship Id="rId2" Type="slide" Target="slides/slide1.xml"/>
+        <Relationship Id="rId3" Type="slide" Target="slides/slide2.xml"/>
+      </Relationships>`,
+    );
+    zip.file(
+      'ppt/slides/slide1.xml',
+      `<?xml version="1.0"?><p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r" show="0"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="2" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="609600" y="3000000"/><a:ext cx="6000000" cy="1000000"/></a:xfrm></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:t>正文第一行</a:t></a:r></a:p><a:p><a:r><a:t>---</a:t></a:r></a:p></p:txBody></p:sp>
+        <p:sp><p:nvSpPr><p:cNvPr id="3" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="609600" y="457200"/><a:ext cx="6096000" cy="914400"/></a:xfrm></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:t>页面标题</a:t></a:r></a:p></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:sld>`,
+    );
+    zip.file(
+      'ppt/slides/slide2.xml',
+      `<?xml version="1.0"?><p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="4" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="609600" y="457200"/><a:ext cx="6096000" cy="914400"/></a:xfrm></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:t>第二页</a:t></a:r></a:p></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:sld>`,
+    );
+    zip.file('ppt/slides/_rels/slide1.xml.rels', `<?xml version="1.0"?><Relationships xmlns="rels"/>`);
+    zip.file('ppt/slides/_rels/slide2.xml.rels', `<?xml version="1.0"?><Relationships xmlns="rels"/>`);
+
+    const result = await importPptx(await zip.generateAsync({ type: 'uint8array' }));
+    const deck = parseDeck(result.markdown);
+    expect(deck.slides).toHaveLength(2);
+    expect(deck.meta.hiddenSlides).toEqual([1]);
+    expect(deck.slides[0].blocks[0].source).toBe('## 页面标题');
+    expect(result.markdown).toContain('\\---');
+  });
+
+  it('导入时沿用传入的主题与字体', async () => {
+    const result = await importPptx(await samplePptx(), {
+      theme: 'dark',
+      font: 'serif',
+    });
+    const deck = parseDeck(result.markdown);
+    expect(deck.meta.theme).toBe('dark');
+    expect(deck.meta.font).toBe('serif');
+  });
+
+  it('保留文字颜色（含混合 run、主题色与表格）并保持标题纯文本', async () => {
+    const zip = new JSZip();
+    zip.file(
+      'ppt/presentation.xml',
+      `<?xml version="1.0"?><p:presentation xmlns:p="p" xmlns:r="r">
+        <p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst>
+        <p:sldSz cx="12192000" cy="6858000"/>
+      </p:presentation>`,
+    );
+    zip.file(
+      'ppt/_rels/presentation.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="rels">
+        <Relationship Id="rId2" Type="slide" Target="slides/slide1.xml"/>
+      </Relationships>`,
+    );
+    zip.file(
+      'ppt/theme/theme1.xml',
+      `<?xml version="1.0"?><a:theme xmlns:a="a"><a:themeElements><a:clrScheme name="Test">
+        <a:dk1><a:srgbClr val="123456"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+        <a:dk2><a:srgbClr val="666666"/></a:dk2><a:lt2><a:srgbClr val="CCCCCC"/></a:lt2>
+        <a:accent1><a:srgbClr val="2BC275"/></a:accent1>
+      </a:clrScheme></a:themeElements></a:theme>`,
+    );
+    zip.file(
+      'ppt/slides/slide1.xml',
+      `<?xml version="1.0"?><p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="609600" y="457200"/><a:ext cx="6096000" cy="914400"/></a:xfrm></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:rPr lang="zh-CN"><a:solidFill><a:srgbClr val="F7A986"/></a:solidFill></a:rPr><a:t>彩色标题</a:t></a:r></a:p></p:txBody></p:sp>
+        <p:sp><p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="609600" y="2000000"/><a:ext cx="6000000" cy="1000000"/></a:xfrm></p:spPr>
+          <p:txBody><a:bodyPr/>
+            <a:p>
+              <a:r><a:rPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:rPr><a:t>绿色 &amp; 关键</a:t></a:r>
+              <a:r><a:rPr><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr><a:t>红色片段</a:t></a:r>
+              <a:r><a:t>普通片段</a:t></a:r>
+            </a:p>
+            <a:p>
+              <a:r><a:rPr><a:solidFill><a:srgbClr val="0070C0"/></a:solidFill></a:rPr><a:t>conda</a:t></a:r>
+              <a:r><a:rPr><a:solidFill><a:srgbClr val="0070C0"/></a:solidFill></a:rPr><a:t> activate &lt;</a:t></a:r>
+              <a:r><a:rPr><a:solidFill><a:srgbClr val="0070C0"/></a:solidFill></a:rPr><a:t>环境名</a:t></a:r>
+              <a:r><a:rPr><a:solidFill><a:srgbClr val="0070C0"/></a:solidFill></a:rPr><a:t>&gt;</a:t></a:r>
+            </a:p>
+          </p:txBody></p:sp>
+        <p:graphicFrame>
+          <p:xfrm><a:off x="1000000" y="3500000"/><a:ext cx="4000000" cy="800000"/></p:xfrm>
+          <a:graphic><a:graphicData><a:tbl>
+            <a:tblGrid><a:gridCol w="2000000"/></a:tblGrid>
+            <a:tr h="600000"><a:tc><a:txBody><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="0070C0"/></a:solidFill></a:rPr><a:t>蓝色单元格</a:t></a:r></a:p></a:txBody></a:tc></a:tr>
+          </a:tbl></a:graphicData></a:graphic>
+        </p:graphicFrame>
+      </p:spTree></p:cSld></p:sld>`,
+    );
+    zip.file('ppt/slides/_rels/slide1.xml.rels', `<?xml version="1.0"?><Relationships xmlns="rels"/>`);
+
+    const result = await importPptx(await zip.generateAsync({ type: 'uint8array' }));
+    expect(result.markdown).toContain(
+      '## <span style="color: #f7a986">彩色标题</span>',
+    );
+    expect(result.markdown).toContain(
+      '<span style="color: #2bc275">绿色 &amp; 关键</span>',
+    );
+    expect(result.markdown).toContain('<span style="color: #ff0000">红色片段</span>普通片段');
+    expect(result.markdown).toContain(
+      '<span style="color: #0070c0">conda activate &lt;环境名&gt;</span>',
+    );
+    expect(result.markdown.match(/color: #0070c0/g)).toHaveLength(2);
+    expect(result.markdown).toContain('<span style="color: #0070c0">蓝色单元格</span>');
+
+    const deck = parseDeck(result.markdown);
+    expect(getSlideTitle(deck.slides[0])).toBe('彩色标题');
+    const patch = result.layout.slides['0'];
+    expect(Object.keys(patch?.boxes ?? {}).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('解析 schemeClr 主题色、线型、箭头端类型并提示不支持的几何', async () => {
+    const zip = new JSZip();
+    zip.file(
+      'ppt/presentation.xml',
+      `<?xml version="1.0"?><p:presentation xmlns:p="p" xmlns:r="r">
+        <p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst>
+        <p:sldSz cx="12192000" cy="6858000"/>
+      </p:presentation>`,
+    );
+    zip.file(
+      'ppt/_rels/presentation.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="rels">
+        <Relationship Id="rId2" Type="slide" Target="slides/slide1.xml"/>
+      </Relationships>`,
+    );
+    zip.file(
+      'ppt/theme/theme1.xml',
+      `<?xml version="1.0"?><a:theme xmlns:a="a"><a:themeElements><a:clrScheme name="Test">
+        <a:dk1><a:sysClr val="windowText" lastClr="123456"/></a:dk1>
+        <a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+        <a:dk2><a:srgbClr val="666666"/></a:dk2>
+        <a:lt2><a:srgbClr val="CCCCCC"/></a:lt2>
+        <a:accent1><a:srgbClr val="2BC275"/></a:accent1>
+      </a:clrScheme></a:themeElements></a:theme>`,
+    );
+    zip.file(
+      'ppt/slides/slide1.xml',
+      `<?xml version="1.0"?><p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r"><p:cSld><p:spTree>
+        <p:cxnSp><p:nvCxnSpPr><p:cNvPr id="2" name="Line"/></p:nvCxnSpPr><p:spPr>
+          <a:xfrm><a:off x="1000000" y="1000000"/><a:ext cx="3000000" cy="0"/></a:xfrm>
+          <a:prstGeom prst="straightConnector1"/>
+          <a:ln w="19050"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill>
+            <a:prstDash val="sysDot"/><a:tailEnd type="stealth" w="med" len="med"/></a:ln>
+        </p:spPr></p:cxnSp>
+        <p:sp><p:nvSpPr><p:cNvPr id="3" name="Arrow"/></p:nvSpPr><p:spPr>
+          <a:xfrm><a:off x="2000000" y="3000000"/><a:ext cx="1000000" cy="1000000"/></a:xfrm>
+          <a:prstGeom prst="rightArrow"/><a:solidFill><a:schemeClr val="accent1"/></a:solidFill>
+        </p:spPr><p:txBody><a:bodyPr/><a:p/></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:sld>`,
+    );
+    zip.file('ppt/slides/_rels/slide1.xml.rels', `<?xml version="1.0"?><Relationships xmlns="rels"/>`);
+
+    const result = await importPptx(await zip.generateAsync({ type: 'uint8array' }));
+    const elements = result.layout.slides['0']?.elements ?? [];
+    const arrow = elements.find((element) => element.type === 'arrow');
+    expect(arrow).toBeDefined();
+    expect(arrow?.stroke.color).toBe('#123456');
+    expect(arrow?.stroke.dash).toBe('dotted');
+    expect(arrow?.stroke.width).toBe(2);
+    expect(arrow?.type === 'arrow' && arrow.head).toBe('stealth');
+    expect(result.warnings.join('；')).toContain('rightArrow');
+    expect(elements.some((element) => element.type === 'shape')).toBe(false);
   });
 });

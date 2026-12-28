@@ -37,6 +37,27 @@ describe('renderBlockToHtml', () => {
     expect(resolved).toContain('src="asset://localhost/assets/raw.png"');
   });
 
+  it('把百分号编码的中文路径还原后再交给地址解析器', () => {
+    const dir = 'a_朱戈_培训_assets';
+    const seen: string[] = [];
+    const html = renderBlockToHtml(
+      `![封面](<a_朱戈_培训_assets/封面 1.png>)\n\n<video src="${dir}/演示.mp4" poster="${dir}/首帧.png"></video>`,
+      {
+        resolveImageSrc: (src) => {
+          seen.push(src);
+          return `asset://localhost/${src}`;
+        },
+      },
+    );
+    expect(seen).toEqual([
+      `${dir}/封面 1.png`,
+      `${dir}/演示.mp4`,
+      `${dir}/首帧.png`,
+    ]);
+    expect(html).not.toContain('%E6%9C%B1');
+    expect(html).toContain(`src="asset://localhost/${dir}/封面 1.png"`);
+  });
+
   it('重写原始 HTML 视频与 source 的相对地址', () => {
     const source =
       '<video src="assets/clip.mp4" poster="assets/poster.png" controls></video>\n\n' +

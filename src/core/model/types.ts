@@ -116,13 +116,15 @@ export interface ShapeElement extends BaseElement {
   rotation?: number;
 }
 
+export type ArrowHead = 'none' | 'triangle' | 'stealth' | 'diamond' | 'oval';
+
 export interface ArrowElement extends BaseElement {
   type: 'arrow';
   from: [number, number];
   to: [number, number];
   stroke: StrokeStyle;
-  head: 'none' | 'triangle';
-  tail?: 'none' | 'triangle';
+  head: ArrowHead;
+  tail?: ArrowHead;
   curve?: boolean;
 }
 

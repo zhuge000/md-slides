@@ -1,6 +1,7 @@
 /**
  * 导出逐页 PNG 图片到用户选择的文件夹。
  */
+import { isSlideHidden } from '@/core/markdown/parseDeck';
 import { resolveProjectAssetSrc } from '@/services/assets';
 import { pickExportDirectory, writeExportFile } from '@/services/project';
 import { dataUrlToBytes } from './binary';
@@ -21,7 +22,9 @@ function baseStem(markdownFile: string | null, title: string | undefined): strin
 
 export async function exportDeckToImages(input: ExportInput): Promise<ExportResult | null> {
   const { deck, slideSize, layout, projectDir, markdownFile, theme, font, onProgress } = input;
-  const slides = deck.slides;
+  const slides = deck.slides
+    .map((slide, index) => ({ slide, index }))
+    .filter(({ index }) => !isSlideHidden(deck.meta, index));
   if (slides.length === 0) throw new Error('当前没有可导出的页面');
 
   const dir = await pickExportDirectory();
@@ -32,10 +35,11 @@ export async function exportDeckToImages(input: ExportInput): Promise<ExportResu
   const stem = baseStem(markdownFile, deck.meta.title);
   const warnings: string[] = [];
 
-  for (let index = 0; index < total; index += 1) {
-    onProgress?.(index + 1, total, `正在导出第 ${index + 1} / ${total} 张图片…`);
+  for (let position = 0; position < total; position += 1) {
+    const { slide, index } = slides[position];
+    onProgress?.(position + 1, total, `正在导出第 ${position + 1} / ${total} 张图片…`);
     const scene = await captureSlideScene({
-      slide: slides[index],
+      slide,
       size: slideSize,
       patch: layout.slides[String(index)],
       projectDir,
@@ -46,7 +50,7 @@ export async function exportDeckToImages(input: ExportInput): Promise<ExportResu
     warnings.push(...scene.warnings);
     const canvas = await renderSceneToCanvas(scene, 2);
     const bytes = dataUrlToBytes(canvas.toDataURL('image/png'));
-    const name = `${stem}-${String(index + 1).padStart(2, '0')}.png`;
+    const name = `${stem}-${String(position + 1).padStart(2, '0')}.png`;
     await writeExportFile(joinPath(dir, name), bytes);
   }
 

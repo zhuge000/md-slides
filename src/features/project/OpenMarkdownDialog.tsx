@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '@/i18n';
-import { listProjectDirectory, type DirListing } from '@/services/project';
+import {
+  clearRecentMarkdownFiles,
+  getRecentMarkdownFiles,
+  listProjectDirectory,
+  type DirListing,
+} from '@/services/project';
 
 interface OpenMarkdownDialogProps {
   open: boolean;
@@ -25,6 +30,7 @@ export function OpenMarkdownDialog({
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [recent, setRecent] = useState<string[]>([]);
 
   const load = useCallback(async (path: string | null) => {
     setLoading(true);
@@ -53,6 +59,7 @@ export function OpenMarkdownDialog({
 
   useEffect(() => {
     if (!open) return;
+    setRecent(getRecentMarkdownFiles());
     void load(initialPath);
   }, [open, initialPath, load]);
 
@@ -99,6 +106,40 @@ export function OpenMarkdownDialog({
             {listing?.dir ?? t('dialog.loading')}
           </span>
         </div>
+        {recent.length > 0 && (
+          <div className="file-dialog-recent">
+            <div className="file-dialog-recent-head">
+              <span>{t('dialog.recentTitle')}</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  clearRecentMarkdownFiles();
+                  setRecent([]);
+                }}
+              >
+                {t('dialog.clearRecent')}
+              </button>
+            </div>
+            <div className="file-dialog-recent-list">
+              {recent.map((path) => (
+                <button
+                  key={path}
+                  type="button"
+                  className="file-row"
+                  title={path}
+                  onClick={() => onOpen(path)}
+                >
+                  <span className="file-row-badge md">MD</span>
+                  <span className="file-row-name">
+                    <span className="file-row-name-main">{path.split(/[\\/]/).pop() ?? path}</span>
+                    <span className="file-row-path">{path}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="file-dialog-list">
           {loading && <div className="file-dialog-empty">{t('dialog.loadingDir')}</div>}
           {!loading && error && (

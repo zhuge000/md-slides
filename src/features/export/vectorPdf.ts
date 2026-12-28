@@ -20,8 +20,41 @@ import type {
 import { concatBytes, dataUrlToBytes } from './binary';
 
 const PX_TO_PT = 0.75;
-const FONT_FALLBACK = `'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif`;
 const CJK_RE = /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+
+/**
+ * PDF 标准字体 Helvetica 的 ASCII 字宽（单位 1/1000 em，Adobe AFM 标准值）。
+ * 英文/数字不能交给未嵌入的 STSong-Light：阅读器会用系统宋体（SimSun）替换它，
+ * 而宋体的 ASCII 字形是固定半角 500、与 STSong-Light 的比例字宽（M=793、l=228 …）不一致，
+ * 阅读器按 /W 推进而字形按宋体落墨，于是宽字母后出现空隙、窄字母与相邻字母挤在一起（th、ld、fl）。
+ * 改为 ASCII 走标准 14 字体 Helvetica（WinAnsiEncoding）：各平台阅读器统一替换为 Arial 等
+ * 度量兼容字体，且这里按 Helvetica AFM 精确给出宽度，排版宽度与实际推进完全一致。
+ */
+const HELVETICA_ASCII_WIDTHS = [
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+  556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+  1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+  667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+  333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+  556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+const ASCII_RE = /^[\x20-\x7e]$/;
+const HELVETICA_FONT = '/F2';
+
+/** 单个字符在 PDF 字体中的推进宽度（em） */
+function charWidthEm(codePoint: number): number {
+  if (codePoint >= 0x20 && codePoint <= 0x7e) {
+    return (HELVETICA_ASCII_WIDTHS[codePoint - 0x20] ?? 556) / 1000;
+  }
+  if (codePoint >= 0xff61 && codePoint <= 0xff9f) return 0.5;
+  return 1;
+}
+
+function measurePdfText(text: string, fontSize: number): number {
+  let em = 0;
+  for (const ch of text) em += charWidthEm(ch.codePointAt(0) ?? 0);
+  return em * fontSize;
+}
 
 const encoder = new TextEncoder();
 const ascii = (text: string) => encoder.encode(text);
@@ -55,29 +88,32 @@ function encodeTextHex(text: string): string {
   return `<${hex}>`;
 }
 
+/** Helvetica + WinAnsiEncoding 下的单字节十六进制串 */
+function encodeAsciiHex(text: string): string {
+  let hex = '';
+  for (let index = 0; index < text.length; index += 1) {
+    hex += (text.charCodeAt(index) & 0xff).toString(16).padStart(2, '0');
+  }
+  return `<${hex}>`;
+}
+
+/** 按字形所需字体切分文本：ASCII 走 Helvetica，其余走 STSong-Light */
+function splitFontRuns(text: string): Array<{ font: string; text: string }> {
+  const runs: Array<{ font: string; text: string }> = [];
+  for (const ch of text) {
+    const font = ASCII_RE.test(ch) ? HELVETICA_FONT : '/F1';
+    const last = runs[runs.length - 1];
+    if (last && last.font === font) last.text += ch;
+    else runs.push({ font, text: ch });
+  }
+  return runs;
+}
+
 function num(value: number): string {
   return value.toFixed(2);
 }
 
 /* ==================== 文本排版（与光栅导出保持同一套测量逻辑） ==================== */
-
-function fontFamily(face: string | undefined): string {
-  if (!face) return FONT_FALLBACK;
-  const safe = face.replace(/['"\\]/g, '');
-  return `'${safe}', ${FONT_FALLBACK}`;
-}
-
-function runFont(
-  run: SceneRun | undefined,
-  paragraph: Partial<SceneParagraph> | undefined,
-  item: SceneTextItem,
-): string {
-  const size = run?.fontSize ?? paragraph?.fontSize ?? item.fontSize;
-  const weight =
-    run?.bold || (run?.bold === undefined && (paragraph?.bold ?? false)) ? '700' : '400';
-  const italic = run?.italic ? 'italic ' : '';
-  return `${italic}${weight} ${size}px ${fontFamily(run?.fontFace ?? paragraph?.fontFace ?? item.fontFace)}`;
-}
 
 function runSize(
   run: SceneRun | undefined,
@@ -153,7 +189,6 @@ interface TextLine {
 }
 
 function layoutParagraphLines(
-  ctx: CanvasRenderingContext2D,
   paragraph: SceneParagraph,
   item: SceneTextItem,
   maxWidth: number,
@@ -179,17 +214,15 @@ function layoutParagraphLines(
       pushLine();
       continue;
     }
-    const font = runFont(token.run, paragraph, item);
-    ctx.font = font;
+    const size = runSize(token.run, paragraph, item);
     const text = token.text;
-    const width = ctx.measureText(text).width;
+    const width = measurePdfText(text, size);
     const isSpace = !text.trim();
     if (current.width + width <= maxWidth + 0.5 || current.segments.length === 0) {
       if (isSpace && current.segments.length === 0) continue;
       if (width > maxWidth && text.length > 1) {
         for (const ch of text) {
-          ctx.font = font;
-          const charWidth = ctx.measureText(ch).width;
+          const charWidth = measurePdfText(ch, size);
           if (current.width + charWidth > maxWidth + 0.5 && current.segments.length > 0) {
             pushLine();
           }
@@ -205,8 +238,7 @@ function layoutParagraphLines(
       if (isSpace) continue;
       if (width > maxWidth && text.length > 1) {
         for (const ch of text) {
-          ctx.font = font;
-          const charWidth = ctx.measureText(ch).width;
+          const charWidth = measurePdfText(ch, size);
           if (current.width + charWidth > maxWidth + 0.5 && current.segments.length > 0) {
             pushLine();
           }
@@ -238,8 +270,37 @@ function yOf(ctx: PdfBuildContext, y: number): number {
   return ctx.pageHeightPt - y * ctx.scale;
 }
 
+/** 生成一段文本的绘制指令：按字体切分后分别定位，x 前进量使用同一套 PDF 字体度量 */
+function textOps(
+  text: string,
+  x: number,
+  baseline: number,
+  size: number,
+  color: string,
+  bold: boolean,
+  ctx: PdfBuildContext,
+): string[] {
+  const ops: string[] = [];
+  let cursor = x;
+  for (const part of splitFontRuns(text)) {
+    const encoded = part.font === HELVETICA_FONT ? encodeAsciiHex(part.text) : encodeTextHex(part.text);
+    const head = `BT ${part.font} ${num(size * ctx.scale)} Tf ${rgbOperators(color, false)}`;
+    const position = `${num(xOf(ctx, cursor))} ${num(baseline)} Td`;
+    if (bold) {
+      ops.push(
+        `${head} ${rgbOperators(color, true)} ${num(
+          Math.max(0.4, size * ctx.scale * 0.035),
+        )} w 2 Tr ${position} ${encoded} Tj 0 Tr ET`,
+      );
+    } else {
+      ops.push(`${head} ${position} ${encoded} Tj ET`);
+    }
+    cursor += measurePdfText(part.text, size);
+  }
+  return ops;
+}
+
 function drawTextItem(
-  ctx2d: CanvasRenderingContext2D,
   item: SceneTextItem,
   ctx: PdfBuildContext,
   out: string[],
@@ -322,7 +383,7 @@ function drawTextItem(
         ? defaultLineHeight * (paragraph.fontSize / item.fontSize)
         : defaultLineHeight;
     const contentWidth = Math.max(8, innerW - indent);
-    const lines = layoutParagraphLines(ctx2d, paragraph, item, contentWidth);
+    const lines = layoutParagraphLines(paragraph, item, contentWidth);
     prepared.push({
       paragraph,
       lines,
@@ -352,9 +413,7 @@ function drawTextItem(
         const color = entry.paragraph.color ?? item.color;
         const baseline = yOf(ctx, lineY) - fontSize * s * 0.35;
         out.push(
-          `BT /F1 ${num(fontSize * s)} Tf ${rgbOperators(color, false)} ${num(
-            xOf(ctx, startX - 44),
-          )} ${num(baseline)} Td ${encodeTextHex(entry.bullet)} Tj ET`,
+          ...textOps(entry.bullet, startX - 44, baseline, fontSize, color, false, ctx),
         );
       }
       for (const segment of line.segments) {
@@ -363,22 +422,7 @@ function drawTextItem(
         const color = run.color ?? entry.paragraph.color ?? item.color;
         const bold = runIsBold(run, entry.paragraph);
         const baseline = yOf(ctx, lineY) - size * s * 0.35;
-        const textOperator = `BT /F1 ${num(size * s)} Tf ${rgbOperators(color, false)}`;
-        if (bold) {
-          out.push(
-            `${textOperator} ${rgbOperators(color, true)} ${num(
-              Math.max(0.4, size * s * 0.035),
-            )} w 2 Tr ${num(xOf(ctx, x))} ${num(baseline)} Td ${encodeTextHex(
-              segment.text,
-            )} Tj 0 Tr ET`,
-          );
-        } else {
-          out.push(
-            `${textOperator} ${num(xOf(ctx, x))} ${num(baseline)} Td ${encodeTextHex(
-              segment.text,
-            )} Tj ET`,
-          );
-        }
+        out.push(...textOps(segment.text, x, baseline, size, color, bold, ctx));
         if (run.underline || run.strike) {
           const [r, g, b] = hexToRgb(color);
           out.push(`${(r / 255).toFixed(3)} ${(g / 255).toFixed(3)} ${(b / 255).toFixed(3)} RG`);
@@ -404,7 +448,6 @@ function drawTextItem(
 }
 
 function drawTableCellText(
-  ctx2d: CanvasRenderingContext2D,
   item: SceneTableItem,
   cell: SceneTableCell,
   x: number,
@@ -440,8 +483,7 @@ function drawTableCellText(
     color,
     fontFace: item.fontFace,
   };
-  ctx2d.font = `${cell.bold ? '700' : '400'} ${fontSize}px ${fontFamily(item.fontFace)}`;
-  const lines = layoutParagraphLines(ctx2d, paragraph, textItem, maxW);
+  const lines = layoutParagraphLines(paragraph, textItem, maxW);
   const totalH = lines.length * lineHeight;
   let lineY = y + Math.max(padY, (h - totalH) / 2) + lineHeight / 2;
   for (const line of lines) {
@@ -450,24 +492,12 @@ function drawTableCellText(
     else if (cell.align === 'right') textX = x + w - padX - line.width;
     const baseline = yOf(ctx, lineY) - fontSize * s * 0.35;
     const text = line.segments.map((segment) => segment.text).join('');
-    const textOp = `BT /F1 ${num(fontSize * s)} Tf ${rgbOperators(color, false)}`;
-    if (cell.bold) {
-      out.push(
-        `${textOp} ${rgbOperators(color, true)} ${num(
-          Math.max(0.4, fontSize * s * 0.035),
-        )} w 2 Tr ${num(xOf(ctx, textX))} ${num(baseline)} Td ${encodeTextHex(text)} Tj 0 Tr ET`,
-      );
-    } else {
-      out.push(
-        `${textOp} ${num(xOf(ctx, textX))} ${num(baseline)} Td ${encodeTextHex(text)} Tj ET`,
-      );
-    }
+    out.push(...textOps(text, textX, baseline, fontSize, color, Boolean(cell.bold), ctx));
     lineY += lineHeight;
   }
 }
 
 function drawTableItem(
-  ctx2d: CanvasRenderingContext2D,
   item: SceneTableItem,
   ctx: PdfBuildContext,
   out: string[],
@@ -504,7 +534,7 @@ function drawTableItem(
       out.push(`${num(1 * s)} w`);
       out.push(`${num(xPdf)} ${num(yPdf)} ${num(w * s)} ${num(h * s)} re S`);
       if (cell?.text) {
-        drawTableCellText(ctx2d, item, cell, x, y, w, h, ctx, out);
+        drawTableCellText(item, cell, x, y, w, h, ctx, out);
       }
       x += w;
     }
@@ -743,10 +773,12 @@ export async function buildVectorPdf(scenes: SlideScene[]): Promise<Uint8Array> 
   const store = new PdfObjectStore();
   const catalogId = store.alloc();
   const pagesId = store.alloc();
-  // 中文字体：STSong-Light + UniGB-UCS2-H（PDF 标准 CJK 字体，无需嵌入字体文件）
+  // 中文字体：STSong-Light + UniGB-UCS2-H（PDF 标准 CJK 字体，无需嵌入字体文件）；
+  // 英文数字另用标准字体 Helvetica，避免系统宋体替换后字宽/字形不一致
   const fontId = store.alloc();
   const cidFontId = store.alloc();
   const descriptorId = store.alloc();
+  const helveticaId = store.alloc();
   store.set(
     fontId,
     '<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H ' +
@@ -759,15 +791,15 @@ export async function buildVectorPdf(scenes: SlideScene[]): Promise<Uint8Array> 
       `/FontDescriptor ${descriptorId} 0 R /DW 1000 >>`,
   );
   store.set(
+    helveticaId,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+  );
+  store.set(
     descriptorId,
     '<< /Type /FontDescriptor /FontName /STSong-Light /Flags 4 ' +
       '/FontBBox [-25 -254 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 ' +
       '/CapHeight 880 /StemV 93 >>',
   );
-
-  const measureCanvas = document.createElement('canvas');
-  const ctx2d = measureCanvas.getContext('2d');
-  if (!ctx2d) throw new Error('无法创建文本测量画布');
 
   const jpegCache = new Map<string, { resource: JpegResource; objectId: number }>();
   const pageIds: number[] = [];
@@ -793,10 +825,10 @@ export async function buildVectorPdf(scenes: SlideScene[]): Promise<Uint8Array> 
     for (const item of items) {
       switch (item.kind) {
         case 'text':
-          drawTextItem(ctx2d, item, ctx, out);
+          drawTextItem(item, ctx, out);
           break;
         case 'table':
-          drawTableItem(ctx2d, item, ctx, out);
+          drawTableItem(item, ctx, out);
           break;
         case 'shape':
           drawShapeItem(item, ctx, out);
@@ -870,7 +902,7 @@ export async function buildVectorPdf(scenes: SlideScene[]): Promise<Uint8Array> 
       pageId,
       `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${num(widthPt)} ${num(
         heightPt,
-      )}] /Resources << /Font << /F1 ${fontId} 0 R >>${xObjects} >> /Contents ${contentId} 0 R >>`,
+      )}] /Resources << /Font << /F1 ${fontId} 0 R /F2 ${helveticaId} 0 R >>${xObjects} >> /Contents ${contentId} 0 R >>`,
     );
   }
 

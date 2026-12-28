@@ -1,6 +1,7 @@
 /**
  * 导出静态 HTML：每页渲染为高清图片并内嵌到一个自包含 HTML 文件中。
  */
+import { isSlideHidden } from '@/core/markdown/parseDeck';
 import { t } from '@/i18n';
 import { resolveProjectAssetSrc } from '@/services/assets';
 import { pickHtmlExportPath, writeTextExportFile } from '@/services/project';
@@ -24,7 +25,9 @@ function escapeHtml(text: string): string {
 
 export async function exportDeckToHtml(input: ExportInput): Promise<ExportResult | null> {
   const { deck, slideSize, layout, projectDir, markdownFile, theme, font, onProgress } = input;
-  const slides = deck.slides;
+  const slides = deck.slides
+    .map((slide, index) => ({ slide, index }))
+    .filter(({ index }) => !isSlideHidden(deck.meta, index));
   if (slides.length === 0) throw new Error('当前没有可导出的页面');
 
   const title = deck.meta.title?.trim() || t('app.name');
@@ -36,10 +39,11 @@ export async function exportDeckToHtml(input: ExportInput): Promise<ExportResult
   const warnings: string[] = [];
   const images: string[] = [];
 
-  for (let index = 0; index < total; index += 1) {
-    onProgress?.(index + 1, total, `正在渲染第 ${index + 1} / ${total} 页…`);
+  for (let position = 0; position < total; position += 1) {
+    const { slide, index } = slides[position];
+    onProgress?.(position + 1, total, `正在渲染第 ${position + 1} / ${total} 页…`);
     const scene = await captureSlideScene({
-      slide: slides[index],
+      slide,
       size: slideSize,
       patch: layout.slides[String(index)],
       projectDir,

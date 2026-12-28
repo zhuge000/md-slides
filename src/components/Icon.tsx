@@ -24,6 +24,9 @@ export type IconName =
   | 'taskList'
   | 'codeBlock'
   | 'eye'
+  | 'eyeOff'
+  | 'grid'
+  | 'list'
   | 'pencil'
   | 'search'
   | 'history'
@@ -92,6 +95,9 @@ const ICONS: Record<IconName, ReactNode> = {
   ),
   codeBlock: <><rect x="2.5" y="3.5" width="15" height="13" rx="1.5" /><path d="M7.5 8 5 10l2.5 2M12.5 8 15 10l-2.5 2" /></>,
   eye: <><path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5Z" /><circle cx="10" cy="10" r="2.2" /></>,
+  eyeOff: <><path d="M3 3l14 14M8 5.3A8.7 8.7 0 0 1 10 5c5 0 8 5 8 5a13 13 0 0 1-2.4 2.9M5.2 6.8A13 13 0 0 0 2 10s3 5 8 5a8.4 8.4 0 0 0 2.7-.4" /><path d="M8.2 8.2a2.5 2.5 0 0 0 3.6 3.6" /></>,
+  grid: <><rect x="2.5" y="2.5" width="6" height="6" rx="1" /><rect x="11.5" y="2.5" width="6" height="6" rx="1" /><rect x="2.5" y="11.5" width="6" height="6" rx="1" /><rect x="11.5" y="11.5" width="6" height="6" rx="1" /></>,
+  list: <path d="M3 5h14M3 10h14M3 15h14" />,
   pencil: <path d="M13.5 3.5 16.5 6.5 6.5 16.5H3.5v-3L13.5 3.5ZM12 5l3 3" />,
   search: <><circle cx="8.8" cy="8.8" r="5.3" /><path d="m12.8 12.8 4.2 4.2" /></>,
   history: <path d="M3 10a7 7 0 1 0 2-4.9M3 3v3.5h3.5M10 6v4.3l3 1.7" />,

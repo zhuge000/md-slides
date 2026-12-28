@@ -3,6 +3,8 @@ import {
   findSlideIndexAtOffset,
   getBlockImage,
   getSlideTitle,
+  getVisibleSlideIndices,
+  isSlideHidden,
   parseDeck,
 } from './parseDeck';
 
@@ -110,5 +112,40 @@ describe('parseDeck', () => {
     expect(tight.slides[0].blocks[1].blankBefore).toBe(0);
     expect(loose.slides[0].blocks[1].blankBefore).toBe(2);
     expect(loose.slides[0].blocks[1].id).toBe(tight.slides[0].blocks[1].id);
+  });
+
+  it('按 # 划分章节，页面标题取 ## 且章节标题不渲染', () => {
+    const md = [
+      '---',
+      'hiddenSlides: [2]',
+      '---',
+      '# 章节一',
+      '## 第一页',
+      '正文 A',
+      '',
+      '---',
+      '',
+      '## 第二页',
+      '正文 B',
+      '',
+      '---',
+      '',
+      '# 章节二',
+      '## 第三页',
+      '正文 C',
+      '',
+    ].join('\n');
+    const deck = parseDeck(md);
+    expect(deck.chapters).toHaveLength(2);
+    expect(deck.chapters[0]).toMatchObject({ title: '章节一', startSlide: 0, endSlide: 1 });
+    expect(deck.chapters[1]).toMatchObject({ title: '章节二', startSlide: 2, endSlide: 2 });
+    expect(deck.slides[0].chapter).toBe(0);
+    expect(deck.slides[2].chapter).toBe(1);
+    expect(getSlideTitle(deck.slides[0])).toBe('第一页');
+    expect(deck.slides[0].blocks.find((b) => b.chapterHeading)?.source).toBe('# 章节一');
+    expect(deck.meta.hiddenSlides).toEqual([2]);
+    expect(isSlideHidden(deck.meta, 0)).toBe(false);
+    expect(isSlideHidden(deck.meta, 1)).toBe(true);
+    expect(getVisibleSlideIndices(deck)).toEqual([0, 2]);
   });
 });

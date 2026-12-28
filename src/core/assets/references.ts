@@ -2,6 +2,7 @@
  * 从 Markdown 与 layout 中收集资源引用（图片与原始 HTML 视频），供资源管理（未引用清理、缺失检查）使用。
  */
 import type { LayoutPatch } from '@/core/model/types';
+import { decodeAssetUriPath } from '@/core/paths';
 import { getVideoSources } from '@/core/layout/videoBlocks';
 import { getBlockImages, parseDeck } from '@/core/markdown/parseDeck';
 
@@ -11,11 +12,11 @@ export function collectImageReferences(markdown: string, layout?: LayoutPatch): 
   for (const slide of parsed.slides) {
     for (const block of slide.blocks) {
       for (const image of getBlockImages(block)) {
-        const src = image.src.trim();
+        const src = decodeAssetUriPath(image.src.trim());
         if (src && !/^(https?:|data:|blob:)/i.test(src)) refs.add(src);
       }
       for (const src of getVideoSources(block)) {
-        const trimmed = src.trim();
+        const trimmed = decodeAssetUriPath(src.trim());
         if (trimmed && !/^(https?:|data:|blob:)/i.test(trimmed)) refs.add(trimmed);
       }
     }
@@ -24,7 +25,7 @@ export function collectImageReferences(markdown: string, layout?: LayoutPatch): 
     for (const patch of Object.values(layout.slides)) {
       for (const element of patch.elements ?? []) {
         if (element.type === 'image') {
-          const src = element.src.trim();
+          const src = decodeAssetUriPath(element.src.trim());
           if (src && !/^(https?:|data:|blob:)/i.test(src)) refs.add(src);
         }
       }

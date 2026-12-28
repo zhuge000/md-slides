@@ -2,7 +2,7 @@
  * Markdown 文档 → 页面 + 内容块模型。
  * 只做解析与结构化，不依赖 React / DOM / Tauri。
  */
-import type { Code, RootContent } from 'mdast';
+import type { Code, Heading, RootContent } from 'mdast';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
@@ -17,6 +17,19 @@ export interface DeckMeta {
   aspect?: '16:9' | '4:3';
   font?: string;
   slideNumber?: boolean;
+  /** 隐藏页的 1-based 页码；不参与放映与导出，仍可在编辑区查看 */
+  hiddenSlides?: number[];
+}
+
+/** 由一级标题（#）划分的幻灯片章节 */
+export interface DeckChapter {
+  title: string;
+  /** 章节起始页（0-based），首个章节可能为空标题 */
+  startSlide: number;
+  /** 章节结束页（含，0-based） */
+  endSlide: number;
+  /** 章节标题行在原始 Markdown 中的字符范围；无标题行时为 null */
+  headingRange: { start: number; end: number } | null;
 }
 
 export interface ParsedBlock extends Block {
@@ -28,17 +41,22 @@ export interface ParsedBlock extends Block {
   code?: string;
   /** 该块之前紧邻的空行数：Markdown 空行不产生块，但可作为排版间距参与渲染 */
   blankBefore: number;
+  /** 一级标题（#）仅作章节分组，不渲染进幻灯片 */
+  chapterHeading?: boolean;
 }
 
 export interface ParsedSlide extends Omit<Slide, 'blocks'> {
   blocks: ParsedBlock[];
   /** 本页在原始 md 中的字符范围（用于页面栏与编辑器联动） */
   range: { start: number; end: number };
+  /** 所属章节序号（0-based） */
+  chapter: number;
 }
 
 export interface ParsedDeck {
   meta: DeckMeta;
   slides: ParsedSlide[];
+  chapters: DeckChapter[];
 }
 
 const parser = unified()
@@ -65,6 +83,12 @@ function parseMeta(value: string): DeckMeta {
   if (data.aspect === '16:9' || data.aspect === '4:3') meta.aspect = data.aspect;
   if (typeof data.font === 'string') meta.font = data.font;
   if (typeof data.slideNumber === 'boolean') meta.slideNumber = data.slideNumber;
+  if (Array.isArray(data.hiddenSlides)) {
+    const hidden = data.hiddenSlides
+      .map((value) => Number(value))
+      .filter((value) => Number.isInteger(value) && value >= 1);
+    if (hidden.length > 0) meta.hiddenSlides = Array.from(new Set(hidden)).sort((a, b) => a - b);
+  }
   return meta;
 }
 
@@ -202,17 +226,61 @@ export function parseDeck(markdown: string): ParsedDeck {
     rawSlides.shift();
   }
 
+  const chapters: DeckChapter[] = [];
   const slides: ParsedSlide[] = rawSlides.map((raw, index) => {
     const occurrences = new Map<string, number>();
     const blocks: ParsedBlock[] = [];
+    let chapterHeading: { title: string; range: { start: number; end: number } } | null = null;
     for (const node of raw.nodes) {
+      const isChapterNode = node.type === 'heading' && (node as Heading).depth === 1;
+      if (isChapterNode && !chapterHeading) {
+        const start = node.position?.start.offset ?? raw.start;
+        const end = node.position?.end.offset ?? raw.start;
+        chapterHeading = {
+          title: nodePlainText(node as TextLikeNode).trim(),
+          range: { start, end },
+        };
+      }
       const block = toBlock(markdown, node, occurrences);
-      if (block) blocks.push(block);
+      if (block) {
+        if (isChapterNode) block.chapterHeading = true;
+        blocks.push(block);
+      }
     }
-    return { index, mode: 'auto', blocks, range: { start: raw.start, end: raw.end } };
+    if (chapterHeading) {
+      chapters.push({
+        title: chapterHeading.title,
+        startSlide: index,
+        endSlide: index,
+        headingRange: chapterHeading.range,
+      });
+    } else if (chapters.length === 0) {
+      chapters.push({ title: '', startSlide: 0, endSlide: index, headingRange: null });
+    } else {
+      chapters[chapters.length - 1].endSlide = index;
+    }
+    return {
+      index,
+      mode: 'auto',
+      blocks,
+      range: { start: raw.start, end: raw.end },
+      chapter: chapters.length - 1,
+    };
   });
 
-  return { meta, slides };
+  return { meta, slides, chapters };
+}
+
+/** 判断某页（0-based）是否被隐藏；frontmatter 中保存的是 1-based 页码 */
+export function isSlideHidden(meta: DeckMeta, slideIndex: number): boolean {
+  return meta.hiddenSlides?.includes(slideIndex + 1) ?? false;
+}
+
+/** 返回所有未隐藏页的 0-based 序号，保持原有顺序 */
+export function getVisibleSlideIndices(deck: ParsedDeck): number[] {
+  return deck.slides
+    .map((_, index) => (isSlideHidden(deck.meta, index) ? -1 : index))
+    .filter((index) => index >= 0);
 }
 
 /** 根据编辑器光标偏移定位所在页 */
@@ -265,11 +333,14 @@ export function getBlockImage(block: ParsedBlock): BlockImageInfo | null {
 }
 
 interface TextLikeNode {
+  type?: string;
   value?: string;
   children?: unknown[];
 }
 
 function nodePlainText(node: TextLikeNode): string {
+  // 内联 HTML 标签（如 <span style="color: …">）不属于可见文字
+  if (node.type === 'html') return '';
   if (typeof node.value === 'string') return node.value;
   if (Array.isArray(node.children)) {
     return node.children.map((child) => nodePlainText(child as TextLikeNode)).join('');
@@ -279,7 +350,9 @@ function nodePlainText(node: TextLikeNode): string {
 
 /** 取一页的标题（优先第一个标题块，其次第一段），用于页面列表展示 */
 export function getSlideTitle(slide: ParsedSlide): string {
-  const heading = slide.blocks.find((block) => block.type === 'heading');
+  const heading =
+    slide.blocks.find((block) => block.type === 'heading' && !block.chapterHeading) ??
+    slide.blocks.find((block) => block.type === 'heading');
   const target = heading ?? slide.blocks.find((block) => block.type === 'paragraph');
   if (!target) return '';
   return nodePlainText(target.node as TextLikeNode).trim();

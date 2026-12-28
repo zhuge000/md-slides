@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { basicSetup } from 'codemirror';
+import { foldEffect, foldState, unfoldEffect } from '@codemirror/language';
 import { Compartment, EditorSelection, EditorState, Prec, Transaction, type Text } from '@codemirror/state';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import { markdown } from '@codemirror/lang-markdown';
+import { computeDeckFoldRanges, type FoldRange } from '@/core/markdown/foldRanges';
 import { IconButton, type IconName } from '@/components/Icon';
 import { useI18n } from '@/i18n';
 import { classifyMediaFile, getClipboardMediaFile, type PasteMediaKind } from '@/hooks/clipboardImage';
@@ -57,6 +59,12 @@ interface MarkdownEditorProps {
   resolveImageSrc?: (src: string) => string;
   /** 应用明暗主题，决定源码语法高亮配色 */
   appTheme?: 'light' | 'dark';
+  /** 已折叠的章节序号（0-based，与 parseDeck().chapters 对应） */
+  collapsedChapters?: number[];
+  /** 已折叠的页面序号（0-based） */
+  collapsedPages?: number[];
+  /** 用户通过折叠槽或快捷键改变折叠状态时回传 */
+  onFoldChange?: (chapters: number[], pages: number[]) => void;
 }
 
 const MODE_STORAGE_KEY = 'md-slides:editor-mode';
@@ -140,6 +148,17 @@ function isInsideCodeFence(doc: Text, pos: number): boolean {
   return fenceChar !== null;
 }
 
+/** 读取 CodeMirror 当前生效的折叠区间 */
+function currentFoldRanges(state: EditorState): FoldRange[] {
+  const decorations = state.field(foldState, false);
+  if (!decorations) return [];
+  const ranges: FoldRange[] = [];
+  decorations.between(0, state.doc.length, (from, to) => {
+    ranges.push({ from, to });
+  });
+  return ranges;
+}
+
 /** CodeMirror 6 的 Markdown 源码编辑器 */
 export function MarkdownEditor({
   value,
@@ -150,11 +169,18 @@ export function MarkdownEditor({
   onPasteAsset,
   resolveImageSrc,
   appTheme = 'light',
+  collapsedChapters = [],
+  collapsedPages = [],
+  onFoldChange,
 }: MarkdownEditorProps) {
   const { t } = useI18n();
   const { fontSize: editorFontSize } = useDisplaySettings();
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const applyingFoldsRef = useRef(false);
+  const collapsedChaptersRef = useRef(collapsedChapters);
+  const collapsedPagesRef = useRef(collapsedPages);
+  const onFoldChangeRef = useRef(onFoldChange);
   const onChangeRef = useRef(onChange);
   const onCursorRef = useRef(onCursorOffsetChange);
   const onViewportRef = useRef(onViewportOffsetChange);
@@ -192,6 +218,7 @@ export function MarkdownEditor({
   onChangeRef.current = onChange;
   onCursorRef.current = onCursorOffsetChange;
   onPasteAssetRef.current = onPasteAsset;
+  onFoldChangeRef.current = onFoldChange;
 
   const matches = useMemo(
     () => findMatches(value, searchQuery, { caseSensitive }),
@@ -334,6 +361,69 @@ export function MarkdownEditor({
     applyHistorySnapshot(target);
   }
 
+  function applyFolds(
+    view: EditorView,
+    chapters: number[],
+    pages: number[],
+  ): void {
+    const ranges = computeDeckFoldRanges(view.state.doc.toString());
+    const current = currentFoldRanges(view.state);
+    const keyOf = (range: FoldRange) => `${range.from}:${range.to}`;
+    const present = new Set(current.map(keyOf));
+    const known = new Set(
+      [...ranges.chapters, ...ranges.pages]
+        .filter((range): range is FoldRange => range !== null)
+        .map(keyOf),
+    );
+    const desired = new Set<string>();
+    const effects: Array<ReturnType<typeof foldEffect.of> | ReturnType<typeof unfoldEffect.of>> = [];
+    for (const index of chapters) {
+      const range = ranges.chapters[index];
+      if (!range) continue;
+      desired.add(keyOf(range));
+      if (!present.has(keyOf(range))) effects.push(foldEffect.of(range));
+    }
+    for (const index of pages) {
+      const range = ranges.pages[index];
+      if (!range) continue;
+      desired.add(keyOf(range));
+      if (!present.has(keyOf(range))) effects.push(foldEffect.of(range));
+    }
+    for (const range of current) {
+      if (known.has(keyOf(range)) && !desired.has(keyOf(range))) {
+        effects.push(unfoldEffect.of(range));
+      }
+    }
+    if (effects.length === 0) return;
+    applyingFoldsRef.current = true;
+    try {
+      view.dispatch({ effects });
+    } finally {
+      applyingFoldsRef.current = false;
+    }
+  }
+
+  function syncFoldsFromEditor(view: EditorView): void {
+    if (applyingFoldsRef.current || !onFoldChangeRef.current) return;
+    const ranges = computeDeckFoldRanges(view.state.doc.toString());
+    const present = new Set(
+      currentFoldRanges(view.state).map((range) => `${range.from}:${range.to}`),
+    );
+    const folded = (range: FoldRange | null) =>
+      range !== null && present.has(`${range.from}:${range.to}`);
+    const chapters = ranges.chapters.flatMap((range, index) => (folded(range) ? [index] : []));
+    const pages = ranges.pages.flatMap((range, index) => (folded(range) ? [index] : []));
+    const same =
+      chapters.length === collapsedChaptersRef.current.length &&
+      chapters.every((value, index) => value === collapsedChaptersRef.current[index]) &&
+      pages.length === collapsedPagesRef.current.length &&
+      pages.every((value, index) => value === collapsedPagesRef.current[index]);
+    if (same) return;
+    collapsedChaptersRef.current = chapters;
+    collapsedPagesRef.current = pages;
+    onFoldChangeRef.current(chapters, pages);
+  }
+
   useEffect(() => {
     if (!containerRef.current) return;
 
@@ -403,6 +493,15 @@ export function MarkdownEditor({
             }
             if (update.docChanged || update.selectionSet) {
               onCursorRef.current?.(update.state.selection.main.head);
+            }
+            const foldTouched = update.transactions.some((tr) =>
+              tr.effects.some((effect) => effect.is(foldEffect) || effect.is(unfoldEffect)),
+            );
+            if (update.docChanged) {
+              applyFolds(update.view, collapsedChaptersRef.current, collapsedPagesRef.current);
+            }
+            if (update.docChanged || foldTouched) {
+              syncFoldsFromEditor(update.view);
             }
           }),
           EditorView.domEventHandlers({
@@ -618,6 +717,14 @@ export function MarkdownEditor({
   }, [appTheme]);
 
   useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    collapsedChaptersRef.current = collapsedChapters;
+    collapsedPagesRef.current = collapsedPages;
+    applyFolds(view, collapsedChapters, collapsedPages);
+  }, [collapsedChapters, collapsedPages, value]);
+
+  useEffect(() => {
     try {
       localStorage.setItem(MODE_STORAGE_KEY, mode);
     } catch {
@@ -822,9 +929,15 @@ export function MarkdownEditor({
                 applyFormat((doc, from, to) => setHeadingLevel(doc, from, to, 0)),
               );
             }
+            const title =
+              item.level === 1
+                ? t('editor.h1Title')
+                : item.level === 2
+                  ? t('editor.h2Title')
+                  : t('editor.headingTitle', { label });
             return toolButton(
               label,
-              t('editor.headingTitle', { label }),
+              title,
               'md-tool-heading',
               () => applyFormat((doc, from, to) => setHeadingLevel(doc, from, to, item.level)),
             );
@@ -892,6 +1005,24 @@ export function MarkdownEditor({
           />
         </div>
         <div className="md-tool-group md-tool-group-end">
+          <IconButton
+            name={collapsedChapters.length > 0 ? 'chevronDown' : 'chevronUp'}
+            title={
+              collapsedChapters.length > 0
+                ? t('editor.unfoldChaptersTitle')
+                : t('editor.foldChaptersTitle')
+            }
+            active={collapsedChapters.length > 0}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              const ranges = computeDeckFoldRanges(value).chapters;
+              const all = ranges.flatMap((range, index) => (range ? [index] : []));
+              onFoldChangeRef.current?.(
+                collapsedChapters.length > 0 ? [] : all,
+                collapsedPagesRef.current,
+              );
+            }}
+          />
           <IconButton
             name={mode === 'preview' ? 'eye' : 'pencil'}
             title={t('editor.modeLabel', {

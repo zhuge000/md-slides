@@ -3,6 +3,7 @@
  * 忽略 --- 分页、幻灯片主题、标注、动画与 _layout.json。
  */
 import { paginateHeights, stripDeckSyntax, toXhtml } from '@/core/markdown/a4Document';
+import { removeHiddenSlides } from '@/core/markdown/pageOps';
 import { t } from '@/i18n';
 import { buildRasterPdf, type PdfPageImage } from '@/core/pdf/rasterPdf';
 import { renderBlockToHtml } from '@/renderer/blocks/renderBlockHtml';
@@ -217,7 +218,7 @@ export async function layoutA4Document(
   markdown: string,
   options: A4PrintOptions,
 ): Promise<A4PrintDocument> {
-  const source = stripDeckSyntax(markdown);
+  const source = stripDeckSyntax(removeHiddenSlides(markdown));
   const textStyle = options.textStyle ?? DEFAULT_A4_TEXT_STYLE;
   const srcToRelative = new Map<string, string>();
   const resolveImageSrc = options.resolveImageSrc

@@ -4,6 +4,7 @@ theme: ocean
 aspect: 16:9
 font: sans
 ---
+# Getting started & basics
 
 ## MD Slides
 
@@ -27,14 +28,15 @@ A `---` on its own line starts a new slide; YAML wrapped in `---` at the top is 
 | `theme` | Slide color palette |
 | `aspect` | `16:9` or `4:3` canvas |
 | `font` | Font scheme |
+| `hiddenSlides` | 1-based hidden slide numbers (e.g. `[2, 5]`); hidden slides are excluded from presentation and export but remain editable in the MD window and dimmed in preview |
 
-> The slide list supports drag-reordering, duplication and deletion; `Ctrl+Z` undoes, `Ctrl+Y` redoes.
+> The slide list supports single/Galaxy thumbnail views, chapter folding, drag-reordering, duplication, deletion and hiding; `Ctrl+Z` undoes, `Ctrl+Y` redoes.
 
 ---
 
 ## 02 · Headings & emphasis
 
-`#` through `######` give six heading levels; inline `**bold**`, `*italic*`, `~~strikethrough~~`.
+`#` marks a chapter (grouping only, never rendered on a slide), `##` is the slide title, and `###`–`######` are in-slide headings; inline `**bold**`, `*italic*`, `~~strikethrough~~`. The MD pane folds both `#` chapters and `##` pages, and Galaxy chapter folding can be linked to the MD window.
 
 ### This is a level-three heading
 
@@ -72,6 +74,8 @@ The top bar switches the app's light/dark theme and the UI language (中文 / En
 Inline math works here too: $E = mc^2$. The resource manager shows every image and media file referenced by the project.
 
 ---
+
+# Charts & media
 
 ## 05 · Fenced code & highlighting
 
@@ -172,6 +176,8 @@ Markdown accepts raw HTML: `<video>` becomes a playable clip and relative addres
 > The first clip has an audio track, the second is silent. **Leave a blank line between `<video>` tags** so each one can be dragged and resized independently in the preview; the two clips on this slide are arranged side by side in `demo_layout.json` — try dragging one. Tip: if the preview does not follow your Markdown edits, the slide may be frozen — use "Re-flow from Markdown" in the preview toolbar.
 
 ---
+
+# Advanced & export
 
 ## 11 · Frozen layout & annotations
 

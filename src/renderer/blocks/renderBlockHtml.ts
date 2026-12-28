@@ -11,6 +11,7 @@ import rehypeRaw from 'rehype-raw';
 import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeStringify from 'rehype-stringify';
+import { decodeAssetUriPath } from '@/core/paths';
 
 export interface RenderBlockOptions {
   /** 将图片相对路径转换为可加载地址（如 Tauri asset 协议） */
@@ -36,7 +37,7 @@ function rewriteAssets(
     const imageIndex = counter.index;
     counter.index += 1;
     if (resolve && typeof properties.src === 'string') {
-      properties.src = resolve(properties.src);
+      properties.src = resolve(decodeAssetUriPath(properties.src));
     }
     if (hidden.has(imageIndex)) {
       const existing = Array.isArray(properties.className)
@@ -49,12 +50,14 @@ function rewriteAssets(
     node.properties = properties;
   } else if (node.tagName === 'video' || node.tagName === 'source' || node.tagName === 'track') {
     // 原始 HTML 音视频标签的相对地址同样需要转成项目资源地址
-    if (resolve && typeof properties.src === 'string') properties.src = resolve(properties.src);
+    if (resolve && typeof properties.src === 'string') {
+      properties.src = resolve(decodeAssetUriPath(properties.src));
+    }
     if (node.tagName === 'video') {
       // 预览保持真实可播放的 <video>，不抽帧生成 poster；缺少 controls 时补上以便直接播放
       if (properties.controls === undefined) properties.controls = true;
       if (resolve && typeof properties.poster === 'string') {
-        properties.poster = resolve(properties.poster);
+        properties.poster = resolve(decodeAssetUriPath(properties.poster));
       }
     }
     node.properties = properties;

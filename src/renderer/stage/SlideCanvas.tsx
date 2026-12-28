@@ -70,6 +70,7 @@ export function SlideCanvas({
   const elements = patch?.elements ?? [];
   const imagePlan = planSlideImageHiding(slide, patch);
   const visibleBlocks = slide.blocks.filter((block) => {
+    if (block.chapterHeading) return false;
     if (hidden.has(block.id)) return false;
     if (block.type === 'image' && (imagePlan.hiddenByBlock.get(block.id)?.length ?? 0) > 0) {
       return false;

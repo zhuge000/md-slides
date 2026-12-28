@@ -25,6 +25,10 @@ export interface ImportPptxOptions {
   title?: string;
   /** 生成 Markdown 中引用的资源目录名，例如 `<stem>_assets` */
   assetsDirName?: string;
+  /** 沿用当前文稿主题，避免导入后重置为经典白 */
+  theme?: string;
+  /** 沿用当前文稿字体 */
+  font?: string;
 }
 
 export interface ImportPptxResult {
@@ -46,11 +50,67 @@ interface Box {
 interface ContentBlock {
   markdown: string;
   box?: Box;
+  isTitle?: boolean;
 }
 
 interface ImportedSlide {
   contentBlocks: ContentBlock[];
   elements: SlideElement[];
+}
+
+/** OOXML 主题色别名：tx1/bg1 等映射到 clrScheme 中的槽位 */
+const SCHEME_ALIASES: Record<string, string> = {
+  tx1: 'dk1',
+  bg1: 'lt1',
+  tx2: 'dk2',
+  bg2: 'lt2',
+};
+
+/** 预置颜色的常见取值，用于 <a:prstClr> 兜底 */
+const PRST_COLORS: Record<string, string> = {
+  black: '000000',
+  white: 'FFFFFF',
+  red: 'FF0000',
+  green: '008000',
+  blue: '0000FF',
+  yellow: 'FFFF00',
+  gray: '808080',
+  ltGray: 'C0C0C0',
+  dkGray: '404040',
+};
+
+/** prstDash 全量取值 → 应用支持的三种线型 */
+const DASH_MAP: Record<string, StrokeStyle['dash']> = {
+  solid: 'solid',
+  dot: 'dotted',
+  sysDot: 'dotted',
+  dash: 'dashed',
+  sysDash: 'dashed',
+  lgDash: 'dashed',
+  dashDot: 'dashed',
+  sysDashDot: 'dashed',
+  lgDashDot: 'dashed',
+  lgDashDotDot: 'dashed',
+  sysDashDotDot: 'dotted',
+};
+
+/** 可原样渲染的箭头端类型：其余类型按三角形近似并给出提示 */
+const ARROW_END_TYPES = new Set(['triangle', 'stealth', 'diamond', 'oval']);
+
+interface ArrowEnd {
+  type: string;
+  /** sm / med / lg */
+  w?: string;
+  len?: string;
+}
+
+interface LineInfo {
+  color: string;
+  width: number;
+  dash: StrokeStyle['dash'];
+  /** OOXML headEnd 为线段起点，tailEnd 为线段终点 */
+  head: ArrowEnd | null;
+  tail: ArrowEnd | null;
 }
 
 const SUPPORTED_IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp']);
@@ -63,6 +123,10 @@ function decodeXml(text: string): string {
     .replace(/&apos;/g, "'")
     .replace(/&amp;/g, '&')
     .replace(/&#(\d+);/g, (_all, code) => String.fromCharCode(Number(code)));
+}
+
+function escapeHtmlText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function attr(tag: string, name: string): string | null {
@@ -97,34 +161,166 @@ function parseBox(
   };
 }
 
-function parseColor(fragment: string): string | null {
-  const solid = /<a:solidFill\b[^>]*>([\s\S]*?)<\/a:solidFill>/.exec(fragment);
-  if (!solid) return null;
-  const srgb = /<a:srgbClr\b[^>]*val="([0-9a-fA-F]{6})"/.exec(solid[1]);
-  if (srgb) return srgb[1].toUpperCase();
-  return null;
+/** 读取 ppt/theme/themeN.xml 的 clrScheme，把主题色槽位解析为 6 位十六进制色值 */
+async function loadColorScheme(zip: JSZip): Promise<Map<string, string>> {
+  const names = Object.keys(zip.files)
+    .filter((path) => /^ppt\/theme\/theme\d+\.xml$/.test(path))
+    .sort();
+  for (const name of names) {
+    const xml = await zip.file(name)?.async('string');
+    if (!xml) continue;
+    const scheme = /<a:clrScheme\b[^>]*>([\s\S]*?)<\/a:clrScheme>/.exec(xml)?.[1];
+    if (!scheme) continue;
+    const map = new Map<string, string>();
+    const slotRe = /<a:(dk1|lt1|dk2|lt2|accent[1-6]|hlink|folHlink)\b[^>]*>([\s\S]*?)<\/a:\1>/g;
+    for (const slot of scheme.matchAll(slotRe)) {
+      const hex =
+        /<a:srgbClr\b[^>]*val="([0-9a-fA-F]{6})"/.exec(slot[2])?.[1] ??
+        /<a:sysClr\b[^>]*lastClr="([0-9a-fA-F]{6})"/.exec(slot[2])?.[1];
+      if (hex) map.set(slot[1], hex.toUpperCase());
+    }
+    if (map.size > 0) return map;
+  }
+  return new Map();
 }
 
-function parseLine(
-  fragment: string,
-): { color: string; width: number; dash: StrokeStyle['dash']; head: boolean; tail: boolean } | null {
-  const line = /<a:ln\b([^>]*)>([\s\S]*?)<\/a:ln>/.exec(fragment);
-  if (!line) return null;
-  if (/<a:noFill\b/.test(line[2])) return null;
-  const color = parseColor(line[2]);
+function modifierValue(body: string, name: string): number | null {
+  const match = new RegExp(`<a:${name}\\b[^>]*val="([\\d.]+)"`).exec(body);
+  if (!match) return null;
+  const raw = Number(match[1]);
+  return Number.isFinite(raw) ? raw / 100000 : null;
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const channel = (value: number) =>
+    Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0').toUpperCase();
+  return `${channel(r)}${channel(g)}${channel(b)}`;
+}
+
+/** 应用 lumMod / lumOff / tint / shade 修饰（OOXML 以千分之一百分比表示） */
+function applyColorModifiers(hex: string, body: string): string {
+  const lumMod = modifierValue(body, 'lumMod');
+  const lumOff = modifierValue(body, 'lumOff');
+  const tint = modifierValue(body, 'tint');
+  const shade = modifierValue(body, 'shade');
+  if (lumMod === null && lumOff === null && tint === null && shade === null) return hex;
+  let r = parseInt(hex.slice(0, 2), 16);
+  let g = parseInt(hex.slice(2, 4), 16);
+  let b = parseInt(hex.slice(4, 6), 16);
+  if (lumMod !== null || lumOff !== null) {
+    const max = Math.max(r, g, b) / 255;
+    const min = Math.min(r, g, b) / 255;
+    let l = (max + min) / 2;
+    const d = max - min;
+    let s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+    const hue = (() => {
+      if (d === 0) return 0;
+      if (max === r / 255) return ((g - b) / 255 / d) % 6;
+      if (max === g / 255) return (b - r) / 255 / d + 2;
+      return (r - g) / 255 / d + 4;
+    })();
+    l = Math.max(0, Math.min(1, l * (lumMod ?? 1) + (lumOff ?? 0)));
+    const c = (1 - Math.abs(2 * l - 1)) * s;
+    const x = c * (1 - Math.abs(((hue % 2) + 2) % 2 - 1));
+    const m = l - c / 2;
+    const segment = Math.floor(((hue % 6) + 6) % 6);
+    const rgb = [
+      [c, x, 0],
+      [x, c, 0],
+      [0, c, x],
+      [0, x, c],
+      [x, 0, c],
+      [c, 0, x],
+    ][segment];
+    [r, g, b] = rgb.map((value) => (value + m) * 255);
+  }
+  // tint 向白色混合，shade 向黑色混合
+  if (tint !== null) {
+    const amount = Math.max(0, Math.min(1, tint));
+    [r, g, b] = [r, g, b].map((value) => value + (255 - value) * amount);
+  }
+  if (shade !== null) {
+    const amount = Math.max(0, Math.min(1, 1 - shade));
+    [r, g, b] = [r, g, b].map((value) => value * amount);
+  }
+  return rgbToHex(r, g, b);
+}
+
+/** 从 <a:solidFill> 内容里解析 srgbClr / schemeClr / sysClr / prstClr 及其修饰 */
+function resolveOoxmlColor(fragment: string, scheme: Map<string, string>): string | null {
+  const open = /<a:(srgbClr|schemeClr|sysClr|prstClr)\b([^>]*)>/.exec(fragment);
+  if (!open) return null;
+  const kind = open[1];
+  const attrs = open[2];
+  const tag = `<a:${kind}${attrs}>`;
+  const body = /\/\s*$/.test(attrs)
+    ? ''
+    : (new RegExp(`^[\\s\\S]*?</a:${kind}>`).exec(fragment.slice(open.index + open[0].length))?.[0] ?? '');
+  const val = attr(tag, 'val');
+  let hex: string | null = null;
+  if (kind === 'srgbClr') {
+    if (val && /^[0-9a-fA-F]{6}$/.test(val)) hex = val.toUpperCase();
+  } else if (kind === 'schemeClr' && val) {
+    hex = scheme.get(SCHEME_ALIASES[val] ?? val) ?? null;
+  } else if (kind === 'sysClr') {
+    const last = attr(tag, 'lastClr');
+    if (last && /^[0-9a-fA-F]{6}$/.test(last)) hex = last.toUpperCase();
+  } else if (kind === 'prstClr' && val) {
+    hex = PRST_COLORS[val] ?? null;
+  }
+  return hex ? applyColorModifiers(hex, body) : null;
+}
+
+function parseColor(fragment: string, scheme: Map<string, string>): string | null {
+  const solid = /<a:solidFill\b[^>]*>([\s\S]*?)<\/a:solidFill>/.exec(fragment);
+  return solid ? resolveOoxmlColor(solid[1], scheme) : null;
+}
+
+/** 解析文字填充色：排除 <a:ln> 里的描边填充，避免误取成文字颜色 */
+function parseTextFillColor(fragment: string | undefined, scheme: Map<string, string>): string | null {
+  if (!fragment) return null;
+  const cleaned = fragment
+    .replace(/<a:ln\b[^>]*\/>/g, '')
+    .replace(/<a:ln\b[^>]*>[\s\S]*?<\/a:ln>/g, '');
+  return parseColor(cleaned, scheme);
+}
+
+function parseArrowEnd(fragment: string, tag: 'headEnd' | 'tailEnd'): ArrowEnd | null {
+  const match = new RegExp(`<a:${tag}\\b([^>]*)\\/?>`).exec(fragment);
+  if (!match) return null;
+  const open = `<a:${tag}${match[1]}>`;
+  return {
+    type: attr(open, 'type') ?? 'none',
+    w: attr(open, 'w') ?? undefined,
+    len: attr(open, 'len') ?? undefined,
+  };
+}
+
+/** 把 OOXML 箭头端类型映射到可渲染的 head 值；无箭头返回 none */
+function mapArrowEnd(end: ArrowEnd | null): 'none' | 'triangle' | 'stealth' | 'diamond' | 'oval' {
+  if (!end || end.type === 'none') return 'none';
+  if (end.type === 'stealth' || end.type === 'diamond' || end.type === 'oval') return end.type;
+  // triangle / arrow / open 等统一用三角形近似
+  return 'triangle';
+}
+
+function parseLine(fragment: string, scheme: Map<string, string>): LineInfo | null {
+  const match = /<a:ln\b([^>]*?)(?:\/>|>([\s\S]*?)<\/a:ln>)/.exec(fragment);
+  if (!match) return null;
+  const body = match[2] ?? '';
+  if (/<a:noFill\b/.test(body)) return null;
+  const color = resolveOoxmlColor(body, scheme);
   if (!color) return null;
-  const widthEmu = Number(attr(`<a:ln${line[1]}>`, 'w') ?? '12700');
+  const widthEmu = Number(attr(`<a:ln${match[1]}>`, 'w') ?? '12700');
   const width = Math.max(1, Math.round(widthEmu / 9525));
-  const dashRaw = /<a:prstDash\b[^>]*val="([^"]+)"/.exec(line[2])?.[1] ?? 'solid';
-  const dash: StrokeStyle['dash'] =
-    dashRaw === 'dash' || dashRaw === 'sysDash'
-      ? 'dashed'
-      : dashRaw === 'dot' || dashRaw === 'sysDot'
-        ? 'dotted'
-        : 'solid';
-  const head = /<a:headEnd\b[^>]*type="(triangle|arrow|stealth)"/.test(line[2]);
-  const tail = /<a:tailEnd\b[^>]*type="(triangle|arrow|stealth)"/.test(line[2]);
-  return { color: `#${color.toLowerCase()}`, width, dash, head, tail };
+  const dashRaw = /<a:prstDash\b[^>]*val="([^"]+)"/.exec(body)?.[1] ?? 'solid';
+  return {
+    color: `#${color.toLowerCase()}`,
+    width,
+    dash: DASH_MAP[dashRaw] ?? 'solid',
+    head: parseArrowEnd(body, 'headEnd'),
+    tail: parseArrowEnd(body, 'tailEnd'),
+  };
 }
 
 function resolveRelationPath(baseDir: string, target: string): string {
@@ -162,6 +358,67 @@ async function parseRelations(
   return map;
 }
 
+/** 解析 slideLayout / slideMaster 中的占位符坐标，供 slide XML 自身无 xfrm 时继承 */
+function parsePlaceholderBoxes(xml: string, scaleX: number, scaleY: number): Map<string, Box> {
+  const result = new Map<string, Box>();
+  const spRe = /<p:sp\b[^>]*>[\s\S]*?<\/p:sp>/g;
+  let match: RegExpExecArray | null;
+  while ((match = spRe.exec(xml)) !== null) {
+    const block = match[0];
+    const ph = /<p:ph\b[^>]*>/.exec(block)?.[0] ?? '';
+    if (!ph) continue;
+    const key = `${attr(ph, 'type') ?? 'body'}|${attr(ph, 'idx') ?? ''}`;
+    const box = parseBox(block, scaleX, scaleY);
+    if (box) result.set(key, { x: box.x, y: box.y, w: box.w, h: box.h });
+  }
+  return result;
+}
+
+async function loadInheritedBoxes(
+  zip: JSZip,
+  slidePath: string,
+  scaleX: number,
+  scaleY: number,
+): Promise<Map<string, Box>> {
+  const relsPath = slidePath.replace(/slides\/(slide\d+\.xml)$/, 'slides/_rels/$1.rels');
+  const rawRels = await zip.file(relsPath)?.async('string');
+  let layoutPath: string | undefined;
+  if (rawRels) {
+    for (const match of rawRels.matchAll(/<Relationship\b[^>]*>/g)) {
+      if (!/Type="[^"]*\/slideLayout"/.test(match[0])) continue;
+      const target = attr(match[0], 'Target');
+      if (target) {
+        layoutPath = target.startsWith('/')
+          ? target.replace(/^\/+/, '')
+          : resolveRelationPath('ppt/slides', target);
+      }
+      break;
+    }
+  }
+  const merged = new Map<string, Box>();
+  if (!layoutPath) return merged;
+  const layoutXml = await zip.file(layoutPath)?.async('string');
+  if (layoutXml) {
+    for (const [key, box] of parsePlaceholderBoxes(layoutXml, scaleX, scaleY)) merged.set(key, box);
+  }
+  const layoutRelsPath = layoutPath.replace(
+    /slideLayouts\/(slideLayout\d+\.xml)$/,
+    'slideLayouts/_rels/$1.rels',
+  );
+  const layoutRels = await parseRelations(zip, layoutRelsPath, 'ppt/slideLayouts');
+  for (const target of layoutRels.values()) {
+    if (!/slideMasters\/slideMaster\d+\.xml$/.test(target)) continue;
+    const masterXml = await zip.file(target)?.async('string');
+    if (masterXml) {
+      for (const [key, box] of parsePlaceholderBoxes(masterXml, scaleX, scaleY)) {
+        if (!merged.has(key)) merged.set(key, box);
+      }
+    }
+    break;
+  }
+  return merged;
+}
+
 async function listSlidePaths(zip: JSZip): Promise<string[]> {
   const presentation = await zip.file('ppt/presentation.xml')?.async('string');
   if (presentation) {
@@ -183,32 +440,99 @@ async function listSlidePaths(zip: JSZip): Promise<string[]> {
   return paths;
 }
 
-function extractParagraphs(txBody: string): { text: string; paragraphs: string[]; title: boolean } {
+interface StyledRun {
+  text: string;
+  /** 6 位十六进制色值；为 null 时沿用默认文字颜色 */
+  color: string | null;
+}
+
+function parseRunColor(runFragment: string, scheme: Map<string, string>, fallback: string | null): string | null {
+  const rPr = /<a:rPr\b[^>]*\/>|<a:rPr\b[^>]*>[\s\S]*?<\/a:rPr>/.exec(runFragment)?.[0];
+  return parseTextFillColor(rPr, scheme) ?? fallback;
+}
+
+function extractParagraphs(
+  txBody: string,
+  scheme: Map<string, string> = new Map(),
+): { text: string; paragraphs: string[]; title: boolean } {
   const paragraphs: string[] = [];
+  const plainLines: string[] = [];
+
+  // 正文默认颜色：<a:lstStyle> 下的首个 defRPr
+  const lstStyle = /<a:lstStyle\b[^>]*>([\s\S]*?)<\/a:lstStyle>/.exec(txBody)?.[1] ?? '';
+  const bodyDefRPr = /<a:defRPr\b[^>]*\/>|<a:defRPr\b[^>]*>[\s\S]*?<\/a:defRPr>/.exec(lstStyle)?.[0];
+  const bodyColor = parseTextFillColor(bodyDefRPr, scheme);
+
   const pRe = /<a:p\b[^>]*>([\s\S]*?)<\/a:p>/g;
   let pMatch: RegExpExecArray | null;
   while ((pMatch = pRe.exec(txBody)) !== null) {
-    const tRe = /<a:t\b[^>]*>([\s\S]*?)<\/a:t>/g;
-    let text = '';
-    let tMatch: RegExpExecArray | null;
-    while ((tMatch = tRe.exec(pMatch[1])) !== null) {
-      text += decodeXml(tMatch[1]);
+    const pXml = pMatch[1];
+    // 段落级默认颜色：<a:pPr><a:defRPr>
+    const pPr = /<a:pPr\b[^>]*\/>|<a:pPr\b[^>]*>[\s\S]*?<\/a:pPr>/.exec(pXml)?.[0];
+    const pDefRPr = pPr ? /<a:defRPr\b[^>]*\/>|<a:defRPr\b[^>]*>[\s\S]*?<\/a:defRPr>/.exec(pPr)?.[0] : undefined;
+    const paragraphColor = parseTextFillColor(pDefRPr, scheme) ?? bodyColor;
+
+    const runs: StyledRun[] = [];
+    const runRe = /<a:(r|fld)\b[^>]*>([\s\S]*?)<\/a:\1>/g;
+    let runMatch: RegExpExecArray | null;
+    while ((runMatch = runRe.exec(pXml)) !== null) {
+      const runXml = runMatch[0];
+      const tRe = /<a:t\b[^>]*>([\s\S]*?)<\/a:t>/g;
+      let raw = '';
+      let tMatch: RegExpExecArray | null;
+      while ((tMatch = tRe.exec(runXml)) !== null) raw += decodeXml(tMatch[1]);
+      const text = raw.replace(/\s+/g, ' ');
+      if (!text) continue;
+      runs.push({ text, color: parseRunColor(runXml, scheme, paragraphColor) });
     }
-    paragraphs.push(text.replace(/\s+/g, ' ').trim());
+
+    // 去掉段落首尾空白，避免生成的 span 残留多余空格
+    while (runs.length > 0 && !runs[0].text.trim()) runs.shift();
+    while (runs.length > 0 && !runs[runs.length - 1].text.trim()) runs.pop();
+    if (runs.length > 0) {
+      runs[0].text = runs[0].text.replace(/^\s+/, '');
+      runs[runs.length - 1].text = runs[runs.length - 1].text.replace(/\s+$/, '');
+    }
+    const styled = runs.filter((run) => run.text.length > 0);
+    if (styled.length === 0) continue;
+
+    const plain = styled.map((run) => run.text).join('');
+    plainLines.push(plain);
+    // 合并相邻的同色 run，避免同一句话被拆成多个重复的 color span
+    const merged: StyledRun[] = [];
+    for (const run of styled) {
+      const prev = merged[merged.length - 1];
+      if (prev && (prev.color ?? '') === (run.color ?? '')) {
+        prev.text = `${prev.text}${run.text}`.replace(/\s+/g, ' ');
+      } else {
+        merged.push({ ...run });
+      }
+    }
+    // 首个纯文本片段需要转义行首 Markdown 语法；带颜色的片段以 <span> 开头，本身就是安全的行首
+    const line = merged
+      .map((run, index) =>
+        run.color
+          ? `<span style="color: #${run.color.toLowerCase()}">${escapeHtmlText(run.text)}</span>`
+          : index === 0
+            ? escapeMarkdownText(run.text)
+            : run.text,
+      )
+      .join('');
+    paragraphs.push(line);
   }
-  const cleaned = paragraphs.filter((line) => line.length > 0);
   return {
-    text: cleaned.join('\n'),
-    paragraphs: cleaned,
+    text: plainLines.join('\n'),
+    paragraphs,
     title: /<p:ph\b[^>]*type="(title|ctrTitle)"/.test(txBody),
   };
 }
 
-function escapeMarkdownText(text: string): string {
-  return text
-    .split('\n')
-    .map((line) => line.replace(/^(\s*)(#{1,6}\s|>|[-*+]\s|\d+\.\s)/, '$1\\$2'))
-    .join('\n');
+/** 转义行首会触发块级语法的字符，并避免单独一行 --- 变成分页线 */
+function escapeMarkdownText(line: string): string {
+  const escaped = line.replace(/^(\s*)(#{1,6}\s|>|[-*+]\s|\d+\.\s|<)/, '$1\\$2');
+  return /^\s*([-*_])(?:\s*\1){2,}\s*$/.test(escaped)
+    ? escaped.replace(/^(\s*)([-*_])/, '$1\\$2')
+    : escaped;
 }
 
 function tableToMarkdown(rows: string[][]): string {
@@ -227,7 +551,7 @@ function tableToMarkdown(rows: string[][]): string {
   return [header, separator, ...body].join('\n');
 }
 
-function parseTableRows(block: string): string[][] {
+function parseTableRows(block: string, scheme?: Map<string, string>): string[][] {
   const rows: string[][] = [];
   const rowRe = /<a:tr\b[^>]*>([\s\S]*?)<\/a:tr>/g;
   let rowMatch: RegExpExecArray | null;
@@ -236,10 +560,8 @@ function parseTableRows(block: string): string[][] {
     const cellRe = /<a:tc\b[^>]*>([\s\S]*?)<\/a:tc>/g;
     let cellMatch: RegExpExecArray | null;
     while ((cellMatch = cellRe.exec(rowMatch[1])) !== null) {
-      const parts = Array.from(cellMatch[1].matchAll(/<a:t\b[^>]*>([\s\S]*?)<\/a:t>/g)).map(
-        (match) => decodeXml(match[1]),
-      );
-      cells.push(parts.join('').replace(/\s+/g, ' ').trim());
+      const parsed = extractParagraphs(cellMatch[1], scheme);
+      cells.push(parsed.paragraphs.join(' ').replace(/\s+/g, ' ').trim());
     }
     rows.push(cells);
   }
@@ -260,6 +582,16 @@ export async function importPptx(
   const assetsDirName = options.assetsDirName ?? 'imported_assets';
   const assets: PptxImportedAsset[] = [];
   let assetSeq = 0;
+  const colorScheme = await loadColorScheme(zip);
+  /** 不支持的几何形状：预设名 → 出现页集合 */
+  const unsupportedGeometry = new Map<string, Set<number>>();
+  const noteUnsupportedGeometry = (name: string, slide: number) => {
+    const pages = unsupportedGeometry.get(name) ?? new Set<number>();
+    pages.add(slide);
+    unsupportedGeometry.set(name, pages);
+  };
+  /** 无法原样渲染、按三角形近似的箭头端类型 */
+  const approximatedArrowEnds = new Set<string>();
 
   const presentation = await zip.file('ppt/presentation.xml')?.async('string');
   const sldSz = presentation ? /<p:sldSz\b[^>]*>/.exec(presentation)?.[0] ?? '' : '';
@@ -272,6 +604,7 @@ export async function importPptx(
   const scaleY = 720 / emuH;
 
   const slides: ImportedSlide[] = [];
+  const hiddenSlides: number[] = [];
 
   for (let slideIndex = 0; slideIndex < slidePaths.length; slideIndex += 1) {
     const slidePath = slidePaths[slideIndex];
@@ -279,6 +612,10 @@ export async function importPptx(
     if (!xml) continue;
     const relsPath = slidePath.replace(/slides\/(slide\d+\.xml)$/, 'slides/_rels/$1.rels');
     const rels = await parseRelations(zip, relsPath, 'ppt/slides');
+    const inheritedBoxes = await loadInheritedBoxes(zip, slidePath, scaleX, scaleY);
+    const sldTag = /<p:sld\b[^>]*>/.exec(xml)?.[0] ?? '';
+    if (attr(sldTag, 'show') === '0') hiddenSlides.push(slideIndex + 1);
+    if (/<p:grpSp\b/.test(xml)) noteUnsupportedGeometry('grpSp', slideIndex + 1);
     const contentBlocks: ContentBlock[] = [];
     const elements: SlideElement[] = [];
     let elementSeq = 0;
@@ -288,7 +625,7 @@ export async function importPptx(
     while ((shapeMatch = shapeRe.exec(xml)) !== null) {
       const kind = shapeMatch[1];
       const block = shapeMatch[0];
-      const box = parseBox(block, scaleX, scaleY);
+      let box = parseBox(block, scaleX, scaleY);
 
       if (kind === 'pic') {
         const blip = /<a:blip\b[^>]*>/.exec(block)?.[0] ?? '';
@@ -316,7 +653,7 @@ export async function importPptx(
 
       if (kind === 'graphicFrame') {
         if (!/<a:tbl\b/.test(block) || !box) continue;
-        const rows = parseTableRows(block);
+        const rows = parseTableRows(block, colorScheme);
         if (rows.length === 0) continue;
         contentBlocks.push({ markdown: tableToMarkdown(rows), box });
         continue;
@@ -324,12 +661,12 @@ export async function importPptx(
 
       if (kind === 'cxnSp') {
         if (!box) continue;
-        const line = parseLine(block) ?? {
-          color: '#e8463a',
+        const line = parseLine(block, colorScheme) ?? {
+          color: `#${(colorScheme.get('dk1') ?? '4b5563').toLowerCase()}`,
           width: 2,
-          dash: 'solid' as const,
-          head: false,
-          tail: false,
+          dash: 'solid' as StrokeStyle['dash'],
+          head: null,
+          tail: null,
         };
         let x1 = box.x;
         let y1 = box.y;
@@ -338,16 +675,24 @@ export async function importPptx(
         if (box.flipH) [x1, x2] = [x2, x1];
         if (box.flipV) [y1, y2] = [y2, y1];
         const stroke: StrokeStyle = { color: line.color, width: line.width, dash: line.dash };
+        // OOXML：headEnd 是线段起点，tailEnd 是终点；渲染器的 head/tail 分别是 markerEnd/markerStart
+        const endType = mapArrowEnd(line.tail);
+        const startType = mapArrowEnd(line.head);
+        for (const end of [line.head, line.tail]) {
+          if (end && end.type !== 'none' && !ARROW_END_TYPES.has(end.type)) {
+            approximatedArrowEnds.add(end.type);
+          }
+        }
         elementSeq += 1;
-        if (line.head || line.tail) {
+        if (endType !== 'none' || startType !== 'none') {
           const arrow: ArrowElement = {
             id: `imp_${slideIndex}_${elementSeq}`,
             type: 'arrow',
             from: [Math.round(x1), Math.round(y1)],
             to: [Math.round(x2), Math.round(y2)],
             stroke,
-            head: 'triangle',
-            tail: line.tail ? 'triangle' : 'none',
+            head: endType,
+            tail: startType,
             z: elementSeq,
           };
           elements.push(arrow);
@@ -366,23 +711,49 @@ export async function importPptx(
       }
 
       // p:sp：优先按文本处理，无文本时作为基础形状
+      const phTag = /<p:ph\b[^>]*>/.exec(block)?.[0] ?? '';
+      const effectiveBox =
+        box ??
+        (phTag
+          ? inheritedBoxes.get(
+              `${attr(phTag, 'type') ?? 'body'}|${attr(phTag, 'idx') ?? ''}`,
+            )
+          : undefined);
       const txBody = /<p:txBody\b[^>]*>([\s\S]*?)<\/p:txBody>/.exec(block)?.[0] ?? '';
-      const parsedText = txBody ? extractParagraphs(txBody) : { text: '', paragraphs: [], title: false };
+      const parsedText = txBody ? extractParagraphs(txBody, colorScheme) : { text: '', paragraphs: [], title: false };
       if (parsedText.text) {
         const isTitle =
           parsedText.title || /<p:ph\b[^>]*type="(title|ctrTitle)"/.test(block);
         const markdown = isTitle
-          ? `# ${escapeMarkdownText(parsedText.text.replace(/\n/g, ' '))}`
-          : escapeMarkdownText(parsedText.text);
-        contentBlocks.push({ markdown, box: box ?? undefined });
+          ? `## ${parsedText.paragraphs.join(' ')}`
+          : parsedText.paragraphs.join('\n');
+        contentBlocks.push({ markdown, box: effectiveBox, isTitle });
         continue;
       }
+      box = effectiveBox
+        ? {
+            ...effectiveBox,
+            flipH: box?.flipH ?? false,
+            flipV: box?.flipV ?? false,
+            rotation: box?.rotation ?? 0,
+          }
+        : null;
       if (!box) continue;
       const geomTag = /<a:prstGeom\b[^>]*>/.exec(block)?.[0] ?? '';
-      const preset = attr(geomTag, 'prst') ?? 'rect';
-      if (preset.includes('line') || preset.includes('connector')) continue;
-      const fill = parseColor(block) ?? 'none';
-      const line = parseLine(block);
+      const preset = attr(geomTag, 'prst') ?? (/<a:custGeom\b/.test(block) ? 'custGeom' : 'rect');
+      const customGeometry = /<a:custGeom\b/.test(block);
+      if (customGeometry) noteUnsupportedGeometry('custGeom', slideIndex + 1);
+      if (preset.includes('line') || preset.includes('connector')) {
+        noteUnsupportedGeometry(preset, slideIndex + 1);
+        continue;
+      }
+      // 仅保留基础几何；其余形状按约定只提示、不保留外接框信息
+      if (preset !== 'rect' && preset !== 'roundRect' && preset !== 'ellipse') {
+        noteUnsupportedGeometry(preset, slideIndex + 1);
+        continue;
+      }
+      const fill = parseColor(block, colorScheme) ?? 'none';
+      const line = parseLine(block, colorScheme);
       const shapeKind = preset.includes('ellipse')
         ? 'ellipse'
         : preset.includes('roundRect')
@@ -410,12 +781,36 @@ export async function importPptx(
       // 只有形状/线条的页面也需要保留在 Markdown 中
       contentBlocks.push({ markdown: '<!-- 导入页 -->' });
     }
+    // 标题优先，其余按视觉位置（先 y 后 x）排序，避免标题悬在页尾被 --- 割裂
+    contentBlocks.sort((a, b) => {
+      if (Boolean(a.isTitle) !== Boolean(b.isTitle)) return a.isTitle ? -1 : 1;
+      const ay = a.box?.y ?? Number.POSITIVE_INFINITY;
+      const by = b.box?.y ?? Number.POSITIVE_INFINITY;
+      if (ay !== by) return ay - by;
+      return (a.box?.x ?? 0) - (b.box?.x ?? 0);
+    });
     slides.push({ contentBlocks, elements });
+  }
+
+  if (unsupportedGeometry.size > 0) {
+    const entries = [...unsupportedGeometry.entries()].map(([name, pages]) => {
+      const list = [...pages];
+      return `${name}（第 ${list.slice(0, 6).join('、')} 页${list.length > 6 ? ' 等' : ''}）`;
+    });
+    warnings.push(
+      `暂不支持的形状已跳过：${entries.slice(0, 8).join('；')}${entries.length > 8 ? '…' : ''}`,
+    );
+  }
+  if (approximatedArrowEnds.size > 0) {
+    warnings.push(`箭头端类型 ${[...approximatedArrowEnds].join('、')} 暂不支持，已按三角形近似`);
   }
 
   const aspect = targetWidth === 1280 ? '16:9' : '4:3';
   const titleLine = options.title ? `title: ${JSON.stringify(options.title)}\n` : '';
-  const frontmatter = `---\n${titleLine}aspect: ${aspect}\n---\n`;
+  const themeLine = options.theme ? `theme: ${JSON.stringify(options.theme)}\n` : '';
+  const fontLine = options.font ? `font: ${JSON.stringify(options.font)}\n` : '';
+  const hiddenLine = hiddenSlides.length > 0 ? `hiddenSlides: [${hiddenSlides.join(', ')}]\n` : '';
+  const frontmatter = `---\n${titleLine}${themeLine}${fontLine}${hiddenLine}aspect: ${aspect}\n---\n`;
   const slideMarkdowns = slides.map((slide) =>
     slide.contentBlocks.map((block) => block.markdown).join('\n\n'),
   );
@@ -426,10 +821,15 @@ export async function importPptx(
   slides.forEach((slide, slideIndex) => {
     const parsedBlocks = deck.slides[slideIndex]?.blocks ?? [];
     const boxes: NonNullable<SlidePatch['boxes']> = {};
+    const usedBlocks = new Set<number>();
     let matchedBlocks = 0;
-    slide.contentBlocks.forEach((contentBlock, blockIndex) => {
-      const parsed = parsedBlocks[blockIndex];
+    slide.contentBlocks.forEach((contentBlock) => {
+      const matchIndex = parsedBlocks.findIndex(
+        (parsed, index) => !usedBlocks.has(index) && parsed.source === contentBlock.markdown,
+      );
+      const parsed = matchIndex >= 0 ? parsedBlocks[matchIndex] : undefined;
       if (!parsed) return;
+      usedBlocks.add(matchIndex);
       matchedBlocks += 1;
       if (contentBlock.box) {
         boxes[parsed.id] = {
