@@ -62,12 +62,12 @@ English UI:
 - **Drag-to-freeze layout (optional)**: drag content blocks, tables, diagrams and videos to fix their coordinates and resize them proportionally; add shapes, arrows, text and free images; element effects and animation order; speaker notes; edit a content block's Markdown in place and write it back to the source; park elements freely outside the canvas (cropped on presentation/export) and bring selected out-of-canvas elements back with one click
 - **Editing & reliability**: find/replace, undo/redo with history panel, clipboard image and video paste, Excel-to-Markdown table paste, asset manager (clean unused files + check and relink missing images/videos), slide reorder/duplicate/delete, auto-save with retry and backup snapshot restore, external-change detection; preview supports cursor-anchored wheel zoom, slider/percentage input, fit-to-window and empty-area panning, and the A4 preview supports wheel zoom and drag panning
 - **Presenting**: full screen, four-edge slide-out toolbar (pointer/pen/laser/timer/page jump, `G` / `Home` / `End` shortcuts), element animations (appear / fade / flyIn / wipe / zoom; click / after / with triggers) with a reorderable animation step list, dual-screen presenter view (automatic display detection, notes, next-slide thumbnail, timer), inner/outer display swap
-- **Export & import**: PPTX (with embedded playable mp4), slide-size PDF (high-res raster or selectable, searchable vector text), A4 print PDF, static HTML, per-slide PNG, project ZIP; import PPTX back into Markdown + layout
+- **Export & import**: PPTX (with embedded playable mp4), slide-size PDF (high-res raster or selectable, searchable vector text), A4 print PDF, static HTML, per-slide PNG, project ZIP; import PPTX, DOCX, PDF back into Markdown + layout
 - **UI & extensible localization**: light/dark app theme, six slide palettes and four fonts (saved in frontmatter, shared by preview/presentation/export); all interface strings live in JSON dictionaries under `src/i18n/locales/`, currently with Chinese / English / 日本語 built in and compile-time key checking against the Chinese baseline — adding another UI language only requires a matching JSON dictionary and registering it
 
 ## Quick start
 
-Don't feel like configuring or building from source? Download the portable EXE from the Releases page — only 13 MB, double-click to run with no installation. You can create a new `.md` file or open the bundled demo (`demo.md`), which is itself the user guide.
+Don't feel like configuring or building from source? Download the portable EXE from the Releases page — only 15 MB, double-click to run with no installation. You can create a new `.md` file or open the bundled demo (`demo.md`), which is itself the user guide.
 
 [Download the latest release](https://github.com/zhuge000/md-slides/releases/latest)
 
@@ -105,4 +105,4 @@ If you would like a macOS / Linux prebuilt release, please leave a comment in Is
 ## Author
 
 - Author: 朱戈 (Zhu Ge) · Email: <wychs@163.com>
-- Developed: 2026-12-25 · Current version: 20261228
+- Developed: 2026-12-25 · Current version: 20261230

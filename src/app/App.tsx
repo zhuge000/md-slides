@@ -68,13 +68,16 @@ import { buildAnimationRenderMap } from '@/renderer/stage/animation';
 import {
   getInitialMarkdownDialogPath,
   pickImportMarkdownPath,
-  pickPptxImportFile,
-  readPptxFile,
+  pickImportSourceFile,
+  readImportFile,
   rememberMarkdownDirectory,
   savePastedAsset,
   writeImportedProject,
 } from '@/services/project';
 import { importPptx } from '@/core/pptx/importPptx';
+import { importDocx } from '@/core/import/docx/importDocx';
+import { importPdf } from '@/core/import/pdf/importPdf';
+import type { ImportResult } from '@/core/import/types';
 import { getRememberedDeckStyle } from '@/core/theme/deckThemes';
 import { LOCALE_OPTIONS, useI18n, type MessageKey } from '@/i18n';
 import { useDeckStore, type SaveState } from '@/stores/deckStore';
@@ -250,7 +253,7 @@ export function App() {
   const [a4Error, setA4Error] = useState<string | null>(null);
   const [a4Result, setA4Result] = useState<ExportResult | null>(null);
 
-  const startImportPptx = useCallback(async () => {
+  const startImport = useCallback(async () => {
     if (!isTauri()) {
       useDeckStore.getState().showNotice(t('notice.importDesktopOnly'));
       return;
@@ -258,30 +261,45 @@ export function App() {
     setImportMessage(null);
     setImporting(true);
     try {
-      const source = await pickPptxImportFile();
+      const source = await pickImportSourceFile();
       if (!source) return;
       const sep = source.includes('\\') ? '\\' : '/';
-      const sourceName = source.split(/[\\/]/).pop() ?? 'presentation.pptx';
-      const stem = sourceName.replace(/\.pptx$/i, '');
+      const sourceName = source.split(/[\\/]/).pop() ?? 'document';
+      const ext = (sourceName.split('.').pop() ?? '').toLowerCase();
+      if (!['pptx', 'docx', 'pdf'].includes(ext)) {
+        throw new Error(`暂不支持的文件格式：${ext || '未知'}`);
+      }
+      const stem = sourceName.replace(/\.(pptx|docx|pdf)$/i, '');
       const dir = source.slice(0, source.lastIndexOf(sep));
       const defaultTarget = dir ? `${dir}${sep}${stem}.md` : `${stem}.md`;
       const target = await pickImportMarkdownPath(defaultTarget);
       if (!target) return;
       const targetName = target.split(/[\\/]/).pop() ?? `${stem}.md`;
       const targetStem = targetName.replace(/\.md$/i, '');
-      const bytes = await readPptxFile(source);
+      const bytes = await readImportFile(source);
       const currentMeta = useDeckStore.getState().deck.meta;
       const remembered = getRememberedDeckStyle();
-      const result = await importPptx(bytes, {
+      const options = {
         title: stem,
         assetsDirName: `${targetStem}_assets`,
         theme: currentMeta.theme ?? remembered.theme,
         font: currentMeta.font ?? remembered.font,
-      });
+      };
+      const result: ImportResult =
+        ext === 'pptx'
+          ? await importPptx(bytes, options)
+          : ext === 'docx'
+            ? await importDocx(bytes, options)
+            : await importPdf(bytes, options);
+      const layout = result.layout ?? {
+        version: 1 as const,
+        slideSize: result.slideSize,
+        slides: {},
+      };
       await writeImportedProject(
         target,
         result.markdown,
-        `${JSON.stringify(result.layout, null, 2)}\n`,
+        `${JSON.stringify(layout, null, 2)}\n`,
         result.assets,
       );
       await useDeckStore.getState().openMarkdownFile(target);
@@ -1228,13 +1246,16 @@ export function App() {
             onClick={() => setOpenPickerVisible(true)}
             disabled={opening || exporting}
           />
-          <IconButton
-            name="pagePptx"
-            size={18}
+          <button
+            type="button"
+            className="btn btn-ghost btn-with-icon"
             title={importing ? t('app.importingPptx') : t('app.importPptxTitle')}
-            onClick={() => void startImportPptx()}
+            onClick={() => void startImport()}
             disabled={importing || opening || exporting || pdfExporting}
-          />
+          >
+            <Icon name="download" />
+            <span>{importing ? t('app.importingPptx') : t('app.importPptx')}</span>
+          </button>
           <div className="app-menu-wrap">
             <button
               type="button"

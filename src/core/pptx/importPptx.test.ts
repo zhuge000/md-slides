@@ -264,4 +264,137 @@ describe('importPptx', () => {
     expect(result.warnings.join('；')).toContain('rightArrow');
     expect(elements.some((element) => element.type === 'shape')).toBe(false);
   });
+
+  async function slideZip(
+    slideXml: string,
+    extras?: (zip: JSZip) => void,
+  ): Promise<Uint8Array> {
+    const zip = new JSZip();
+    zip.file(
+      'ppt/presentation.xml',
+      `<?xml version="1.0"?><p:presentation xmlns:p="p" xmlns:r="r">
+        <p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst>
+        <p:sldSz cx="12192000" cy="6858000"/>
+      </p:presentation>`,
+    );
+    zip.file(
+      'ppt/_rels/presentation.xml.rels',
+      `<?xml version="1.0"?><Relationships xmlns="rels">
+        <Relationship Id="rId2" Type="slide" Target="slides/slide1.xml"/>
+      </Relationships>`,
+    );
+    zip.file('ppt/slides/slide1.xml', slideXml);
+    zip.file('ppt/slides/_rels/slide1.xml.rels', `<?xml version="1.0"?><Relationships xmlns="rels"/>`);
+    extras?.(zip);
+    return zip.generateAsync({ type: 'uint8array' });
+  }
+
+  it('把内嵌图表的数据缓存转成 Markdown 表格', async () => {
+    const bytes = await slideZip(
+      `<?xml version="1.0"?><p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r" xmlns:c="c"><p:cSld><p:spTree>
+        <p:graphicFrame>
+          <p:xfrm><a:off x="1000000" y="1000000"/><a:ext cx="4000000" cy="3000000"/></p:xfrm>
+          <a:graphic><a:graphicData><c:chart r:id="rIdChart"/></a:graphicData></a:graphic>
+        </p:graphicFrame>
+      </p:spTree></p:cSld></p:sld>`,
+      (zip) => {
+        zip.file(
+          'ppt/slides/_rels/slide1.xml.rels',
+          `<Relationships xmlns="rels"><Relationship Id="rIdChart" Type="chart" Target="../charts/chart1.xml"/></Relationships>`,
+        );
+        zip.file(
+          'ppt/charts/chart1.xml',
+          `<c:chartSpace xmlns:c="c"><c:chart><c:plotArea><c:barChart>
+            <c:ser>
+              <c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>销量</c:v></c:pt></c:strCache></c:strRef></c:tx>
+              <c:cat><c:strRef><c:strCache>
+                <c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt>
+              </c:strCache></c:strRef></c:cat>
+              <c:val><c:numRef><c:numCache>
+                <c:pt idx="0"><c:v>120</c:v></c:pt><c:pt idx="1"><c:v>150</c:v></c:pt>
+              </c:numCache></c:numRef></c:val>
+            </c:ser>
+          </c:barChart></c:plotArea></c:chart></c:chartSpace>`,
+        );
+      },
+    );
+    const result = await importPptx(bytes);
+    expect(result.markdown).toContain('| 类别 | 销量 |');
+    expect(result.markdown).toContain('| Q1 | 120 |');
+    expect(result.markdown).toContain('| Q2 | 150 |');
+  });
+
+  it('把演讲者备注写入 layout 而不污染 Markdown', async () => {
+    const bytes = await slideZip(
+      `<?xml version="1.0"?><p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="609600" y="457200"/><a:ext cx="6096000" cy="914400"/></a:xfrm></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:t>标题</a:t></a:r></a:p></p:txBody>
+        </p:sp>
+      </p:spTree></p:cSld></p:sld>`,
+      (zip) => {
+        zip.file(
+          'ppt/slides/_rels/slide1.xml.rels',
+          `<Relationships xmlns="rels"><Relationship Id="rIdNotes" Type="notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>`,
+        );
+        zip.file(
+          'ppt/notesSlides/notesSlide1.xml',
+          `<p:notes xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+            <p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Number"/><p:cNvSpPr/><p:nvPr><p:ph type="sldNum" idx="12"/></p:nvPr></p:nvSpPr>
+              <p:txBody><a:bodyPr/><a:p><a:r><a:t>1</a:t></a:r></a:p></p:txBody></p:sp>
+            <p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+              <p:txBody><a:bodyPr/><a:p><a:r><a:t>开场讲稿</a:t></a:r></a:p></p:txBody></p:sp>
+          </p:spTree></p:cSld></p:notes>`,
+        );
+      },
+    );
+    const result = await importPptx(bytes);
+    expect(result.markdown).not.toContain('开场讲稿');
+    expect(result.layout.slides['0']?.notes).toBe('开场讲稿');
+  });
+
+  it('递归展开组合形状并按组坐标映射子元素', async () => {
+    const bytes = await slideZip(
+      `<?xml version="1.0"?><p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r"><p:cSld><p:spTree>
+        <p:grpSp>
+          <p:nvGrpSpPr><p:cNvPr id="2" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+          <p:grpSpPr><a:xfrm>
+            <a:off x="1000000" y="1000000"/><a:ext cx="2000000" cy="2000000"/>
+            <a:chOff x="1000000" y="1000000"/><a:chExt cx="2000000" cy="2000000"/>
+          </a:xfrm></p:grpSpPr>
+          <p:sp><p:nvSpPr><p:cNvPr id="3" name="Text"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+            <p:spPr><a:xfrm><a:off x="1500000" y="1500000"/><a:ext cx="1000000" cy="500000"/></a:xfrm></p:spPr>
+            <p:txBody><a:bodyPr/><a:p><a:r><a:t>组内文字</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:grpSp>
+      </p:spTree></p:cSld></p:sld>`,
+    );
+    const result = await importPptx(bytes);
+    expect(result.markdown).toContain('组内文字');
+    expect(result.warnings.join('；')).not.toContain('grpSp');
+    const boxes = result.layout.slides['0']?.boxes ?? {};
+    const first = Object.values(boxes)[0];
+    expect(first).toMatchObject({ x: 157, y: 157, w: 105, h: 52 });
+  });
+
+  it('支持无栅格回退的 SVG 图片并保留 alt 描述', async () => {
+    const bytes = await slideZip(
+      `<?xml version="1.0"?><p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r" xmlns:asvg="asvg"><p:cSld><p:spTree>
+        <p:pic><p:nvPicPr><p:cNvPr id="2" name="Icon" descr="产品图标"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+          <p:blipFill><a:blip/><a:extLst><a:ext><asvg:svgBlip r:embed="rIdSvg"/></a:ext></a:extLst></p:blipFill>
+          <p:spPr><a:xfrm><a:off x="1000000" y="1000000"/><a:ext cx="1000000" cy="1000000"/></a:xfrm></p:spPr>
+        </p:pic>
+      </p:spTree></p:cSld></p:sld>`,
+      (zip) => {
+        zip.file(
+          'ppt/slides/_rels/slide1.xml.rels',
+          `<Relationships xmlns="rels"><Relationship Id="rIdSvg" Type="image" Target="../media/icon.svg"/></Relationships>`,
+        );
+        zip.file('ppt/media/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>');
+      },
+    );
+    const result = await importPptx(bytes);
+    expect(result.assets).toHaveLength(1);
+    expect(result.assets[0]?.name).toBe('image-1.svg');
+    expect(result.markdown).toContain('![产品图标](imported_assets/image-1.svg)');
+  });
 });

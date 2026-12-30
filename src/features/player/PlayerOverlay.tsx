@@ -169,7 +169,7 @@ export function PlayerOverlay({
   const [controlsEdge, setControlsEdge] = useState<ControlsEdge>('left');
   const [controlsPos, setControlsPos] = useState({ x: 0, y: 0 });
   const [tool, setTool] = useState<PlayerTool>('pointer');
-  const [showTimer, setShowTimer] = useState(() => readBool(SHOW_TIMER_KEY, true));
+  const [showTimer, setShowTimer] = useState(() => readBool(SHOW_TIMER_KEY, false));
   const [now, setNow] = useState(() => Date.now());
   const [strokes, setStrokes] = useState<InkStroke[]>([]);
   const [laser, setLaser] = useState<{ x: number; y: number } | null>(null);

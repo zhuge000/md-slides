@@ -43,6 +43,7 @@ export type IconName =
   | 'pageMd'
   | 'pagePptx'
   | 'upload'
+  | 'download'
   | 'swap'
   | 'refresh'
   | 'layoutFlow'
@@ -114,6 +115,7 @@ const ICONS: Record<IconName, ReactNode> = {
   pageMd: <><path d="M4 2.5h8.5l4 4V17.5H4Z" /><path d="M12.5 2.5v4h4" /><text x="10" y="14" textAnchor="middle" fontSize="9.5" fontWeight="700" fontFamily="sans-serif" fill="currentColor" stroke="none">M</text></>,
   pagePptx: <><path d="M4 2.5h8.5l4 4V17.5H4Z" /><path d="M12.5 2.5v4h4" /><text x="10" y="14" textAnchor="middle" fontSize="9.5" fontWeight="700" fontFamily="sans-serif" fill="currentColor" stroke="none">P</text></>,
   upload: <path d="M10 13V3M6.5 6.5 10 3l3.5 3.5M3.5 13v3a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-3" />,
+  download: <path d="M10 3v10M6.5 9.5 10 13l3.5-3.5M3.5 13v3a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-3" />,
   swap: <path d="M3 7h13m-3.5-3.5L16 7l-3.5 3.5M17 13H4m3.5-3.5L4 13l3.5 3.5" />,
   refresh: (
     <>

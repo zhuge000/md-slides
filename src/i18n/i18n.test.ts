@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { en, ja, zh, type MessageKey } from './messages';
-import { LOCALE_OPTIONS, translate } from './index';
+import { LOCALE_OPTIONS, resolveLocale, translate } from './index';
 
 describe('i18n', () => {
   it('中英日键集合完全一致且没有空文案', () => {
@@ -35,5 +35,15 @@ describe('i18n', () => {
     expect(translate('en', 'app.play')).toBe('Present');
     expect(translate('ja', 'app.play')).toBe('スライドショー');
     expect(LOCALE_OPTIONS.map((option) => option.locale)).toEqual(['zh', 'en', 'ja']);
+  });
+
+  it('语言优先级：启动参数 > 手动选择 > 系统语言 > 中文兜底', () => {
+    expect(resolveLocale('en', 'zh', ['ja-JP'])).toBe('en');
+    expect(resolveLocale('zh-CN', 'ja', ['en-US'])).toBe('zh');
+    expect(resolveLocale(null, 'ja', ['en-US', 'zh-CN'])).toBe('ja');
+    expect(resolveLocale(null, null, ['en-US', 'zh-CN'])).toBe('en');
+    expect(resolveLocale(null, null, ['ja-JP'])).toBe('ja');
+    expect(resolveLocale(null, null, ['fr-FR'])).toBe('zh');
+    expect(resolveLocale(null, null, [])).toBe('zh');
   });
 });

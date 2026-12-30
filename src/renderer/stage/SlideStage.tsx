@@ -230,10 +230,16 @@ export function SlideStage({
         .filter(Boolean)
         .join(' ')}
       ref={viewportRef}
-      style={workspace ? { padding: WORKSPACE_PADDING_CSS } : undefined}
       onPointerDown={handleWorkspacePan}
     >
-      <div className="stage-frame" style={{ width: size.w * scale, height: size.h * scale }}>
+      <div
+        className="stage-frame"
+        style={{
+          width: size.w * scale,
+          height: size.h * scale,
+          ...(workspace ? { margin: WORKSPACE_PADDING_CSS } : {}),
+        }}
+      >
         <div className="stage-scale" style={{ transform: `scale(${scale})` }}>
           <SlideCanvas
             slide={slide}

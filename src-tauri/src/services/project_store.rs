@@ -455,14 +455,18 @@ pub fn write_binary_file(path: &str, bytes: &[u8]) -> Result<(), ProjectError> {
 pub fn read_pptx_file(path: &str) -> Result<Vec<u8>, ProjectError> {
     let resolved = fs::canonicalize(path)
         .map_err(|_| ProjectError::DirUnavailable(path.to_string()))?;
-    let is_pptx = resolved
+    let supported = resolved
         .extension()
         .and_then(|ext| ext.to_str())
-        .map(|ext| ext.eq_ignore_ascii_case("pptx"))
+        .map(|ext| {
+            ["pptx", "docx", "pdf"]
+                .iter()
+                .any(|item| ext.eq_ignore_ascii_case(item))
+        })
         .unwrap_or(false);
-    if !is_pptx || !resolved.is_file() {
+    if !supported || !resolved.is_file() {
         return Err(ProjectError::InvalidContent(
-            "请选择 PowerPoint 文件（.pptx）".to_string(),
+            "请选择 PPTX / DOCX / PDF 文件".to_string(),
         ));
     }
     Ok(fs::read(&resolved)?)

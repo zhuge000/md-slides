@@ -56,6 +56,7 @@ interface ContentBlock {
 interface ImportedSlide {
   contentBlocks: ContentBlock[];
   elements: SlideElement[];
+  notes?: string;
 }
 
 /** OOXML 主题色别名：tx1/bg1 等映射到 clrScheme 中的槽位 */
@@ -136,8 +137,7 @@ function attr(tag: string, name: string): string | null {
 
 function parseBox(
   fragment: string,
-  scaleX: number,
-  scaleY: number,
+  transform: BoxTransform,
 ): (Box & { flipH: boolean; flipV: boolean; rotation: number }) | null {
   const xfrm = /<a:xfrm\b([^>]*)>([\s\S]*?)<\/a:xfrm>/.exec(fragment);
   const xfrmOpen = xfrm ? `<a:xfrm${xfrm[1]}>` : /<a:xfrm\b[^>]*\/>/.exec(fragment)?.[0] ?? '';
@@ -151,10 +151,10 @@ function parseBox(
   const cy = Number(attr(ext[0], 'cy') ?? '0');
   if (![x, y, cx, cy].every(Number.isFinite)) return null;
   return {
-    x: x * scaleX,
-    y: y * scaleY,
-    w: Math.max(1, cx * scaleX),
-    h: Math.max(1, cy * scaleY),
+    x: transform.x0 + x * transform.sx,
+    y: transform.y0 + y * transform.sy,
+    w: Math.max(1, cx * transform.sx),
+    h: Math.max(1, cy * transform.sy),
     flipH: attr(xfrmOpen, 'flipH') === '1' || attr(xfrmOpen, 'flipH') === 'true',
     flipV: attr(xfrmOpen, 'flipV') === '1' || attr(xfrmOpen, 'flipV') === 'true',
     rotation: Number(attr(xfrmOpen, 'rot') ?? '0') / 60000,
@@ -359,7 +359,7 @@ async function parseRelations(
 }
 
 /** 解析 slideLayout / slideMaster 中的占位符坐标，供 slide XML 自身无 xfrm 时继承 */
-function parsePlaceholderBoxes(xml: string, scaleX: number, scaleY: number): Map<string, Box> {
+function parsePlaceholderBoxes(xml: string, transform: BoxTransform): Map<string, Box> {
   const result = new Map<string, Box>();
   const spRe = /<p:sp\b[^>]*>[\s\S]*?<\/p:sp>/g;
   let match: RegExpExecArray | null;
@@ -368,7 +368,7 @@ function parsePlaceholderBoxes(xml: string, scaleX: number, scaleY: number): Map
     const ph = /<p:ph\b[^>]*>/.exec(block)?.[0] ?? '';
     if (!ph) continue;
     const key = `${attr(ph, 'type') ?? 'body'}|${attr(ph, 'idx') ?? ''}`;
-    const box = parseBox(block, scaleX, scaleY);
+    const box = parseBox(block, transform);
     if (box) result.set(key, { x: box.x, y: box.y, w: box.w, h: box.h });
   }
   return result;
@@ -377,8 +377,7 @@ function parsePlaceholderBoxes(xml: string, scaleX: number, scaleY: number): Map
 async function loadInheritedBoxes(
   zip: JSZip,
   slidePath: string,
-  scaleX: number,
-  scaleY: number,
+  transform: BoxTransform,
 ): Promise<Map<string, Box>> {
   const relsPath = slidePath.replace(/slides\/(slide\d+\.xml)$/, 'slides/_rels/$1.rels');
   const rawRels = await zip.file(relsPath)?.async('string');
@@ -399,7 +398,7 @@ async function loadInheritedBoxes(
   if (!layoutPath) return merged;
   const layoutXml = await zip.file(layoutPath)?.async('string');
   if (layoutXml) {
-    for (const [key, box] of parsePlaceholderBoxes(layoutXml, scaleX, scaleY)) merged.set(key, box);
+    for (const [key, box] of parsePlaceholderBoxes(layoutXml, transform)) merged.set(key, box);
   }
   const layoutRelsPath = layoutPath.replace(
     /slideLayouts\/(slideLayout\d+\.xml)$/,
@@ -410,7 +409,7 @@ async function loadInheritedBoxes(
     if (!/slideMasters\/slideMaster\d+\.xml$/.test(target)) continue;
     const masterXml = await zip.file(target)?.async('string');
     if (masterXml) {
-      for (const [key, box] of parsePlaceholderBoxes(masterXml, scaleX, scaleY)) {
+      for (const [key, box] of parsePlaceholderBoxes(masterXml, transform)) {
         if (!merged.has(key)) merged.set(key, box);
       }
     }
@@ -568,6 +567,126 @@ function parseTableRows(block: string, scheme?: Map<string, string>): string[][]
   return rows;
 }
 
+/** 从 chart XML 的 strCache / numCache / strLit / numLit 中按 idx 读取点值 */
+function chartPointValues(fragment: string): string[] {
+  const cache =
+    /<c:strCache\b[^>]*>([\s\S]*?)<\/c:strCache>|<c:numCache\b[^>]*>([\s\S]*?)<\/c:numCache>|<c:strLit\b[^>]*>([\s\S]*?)<\/c:strLit>|<c:numLit\b[^>]*>([\s\S]*?)<\/c:numLit>/.exec(
+      fragment,
+    );
+  const body = cache ? (cache[1] ?? cache[2] ?? cache[3] ?? cache[4] ?? '') : '';
+  const points = Array.from(body.matchAll(/<c:pt\b([^>]*)>([\s\S]*?)<\/c:pt>/g))
+    .map((match) => ({
+      idx: Number(attr(`<c:pt${match[1]}>`, 'idx') ?? '0'),
+      value: decodeXml(/<c:v\b[^>]*>([\s\S]*?)<\/c:v>/.exec(match[2])?.[1] ?? '').trim(),
+    }))
+    .filter((point) => Number.isFinite(point.idx))
+    .sort((a, b) => a.idx - b.idx);
+  return points.map((point) => point.value);
+}
+
+/** 把 PPTX 内嵌图表的数据缓存转成 GFM 表格（保留数值，不保留图形外观） */
+function parseChartRows(xml: string): string[][] {
+  const series: Array<{ name: string; categories: string[]; values: string[] }> = [];
+  for (const match of xml.matchAll(/<c:ser\b[^>]*>([\s\S]*?)<\/c:ser>/g)) {
+    const fragment = match[1];
+    const tx = /<c:tx\b[^>]*>([\s\S]*?)<\/c:tx>/.exec(fragment)?.[1] ?? '';
+    const name = chartPointValues(tx)[0] ?? decodeXml(/<c:v\b[^>]*>([\s\S]*?)<\/c:v>/.exec(tx)?.[1] ?? '').trim();
+    const cat = /<c:cat\b[^>]*>([\s\S]*?)<\/c:cat>/.exec(fragment)?.[1] ?? '';
+    const val = /<c:val\b[^>]*>([\s\S]*?)<\/c:val>/.exec(fragment)?.[1] ?? '';
+    series.push({ name, categories: chartPointValues(cat), values: chartPointValues(val) });
+  }
+  if (series.length === 0) return [];
+  const categories = series[0].categories;
+  const rowCount = Math.max(categories.length, ...series.map((item) => item.values.length));
+  const rows: string[][] = [
+    ['类别', ...series.map((item, index) => item.name || `系列${index + 1}`)],
+  ];
+  for (let i = 0; i < rowCount; i += 1) {
+    rows.push([categories[i] ?? '', ...series.map((item) => item.values[i] ?? '')]);
+  }
+  return rows;
+}
+
+/** 读取 notesSlide 中的正文备注（忽略页码/页眉/页脚占位符） */
+function extractNotesText(xml: string): string {
+  const lines: string[] = [];
+  for (const match of xml.matchAll(/<p:sp\b[^>]*>[\s\S]*?<\/p:sp>/g)) {
+    const block = match[0];
+    const ph = /<p:ph\b[^>]*>/.exec(block)?.[0] ?? '';
+    if (!ph) continue;
+    const type = attr(ph, 'type');
+    const idx = attr(ph, 'idx');
+    if (type !== 'body' && idx !== '1') continue;
+    const txBody = /<p:txBody\b[^>]*>([\s\S]*?)<\/p:txBody>/.exec(block)?.[0] ?? '';
+    if (!txBody) continue;
+    const text = extractParagraphs(txBody).text.trim();
+    if (text) lines.push(text);
+  }
+  return lines.join('\n').trim();
+}
+
+interface BoxTransform {
+  x0: number;
+  y0: number;
+  sx: number;
+  sy: number;
+}
+
+/** 拆分 XML 中同一层级的形状标签，避免嵌套 grpSp 被非贪婪正则截断 */
+function splitTopLevelShapes(xml: string): Array<{ kind: string; block: string }> {
+  const result: Array<{ kind: string; block: string }> = [];
+  const openRe = /<p:(sp|pic|graphicFrame|cxnSp|grpSp)\b[^>]*>/g;
+  let match: RegExpExecArray | null;
+  while ((match = openRe.exec(xml)) !== null) {
+    const kind = match[1];
+    const closeTag = `</p:${kind}>`;
+    const nestedRe = new RegExp(`<p:${kind}\\b[^>]*>|${closeTag.replace('/', '\\/')}`, 'g');
+    let depth = 1;
+    let pos = openRe.lastIndex;
+    nestedRe.lastIndex = pos;
+    while (depth > 0) {
+      const next = nestedRe.exec(xml);
+      if (!next) break;
+      depth += next[0] === closeTag ? -1 : 1;
+      pos = nestedRe.lastIndex;
+    }
+    if (depth === 0) {
+      result.push({ kind, block: xml.slice(match.index, pos) });
+      openRe.lastIndex = pos;
+    }
+  }
+  return result;
+}
+
+/** 由 grpSp 的 a:xfrm 合成组内坐标到逻辑像素的变换 */
+function composeGroupTransform(block: string, parent: BoxTransform): BoxTransform | null {
+  const xfrm = /<a:xfrm\b[^>]*>([\s\S]*?)<\/a:xfrm>/.exec(block)?.[1] ?? '';
+  const off = /<a:off\b[^>]*>/.exec(xfrm)?.[0] ?? '';
+  const ext = /<a:ext\b[^>]*>/.exec(xfrm)?.[0] ?? '';
+  const chOff = /<a:chOff\b[^>]*>/.exec(xfrm)?.[0] ?? '';
+  const chExt = /<a:chExt\b[^>]*>/.exec(xfrm)?.[0] ?? '';
+  if (!off || !ext || !chOff || !chExt) return null;
+  const gx = Number(attr(off, 'x'));
+  const gy = Number(attr(off, 'y'));
+  const gcx = Number(attr(ext, 'cx'));
+  const gcy = Number(attr(ext, 'cy'));
+  const cx = Number(attr(chOff, 'x'));
+  const cy = Number(attr(chOff, 'y'));
+  const ccx = Number(attr(chExt, 'cx'));
+  const ccy = Number(attr(chExt, 'cy'));
+  if (![gx, gy, gcx, gcy, cx, cy, ccx, ccy].every(Number.isFinite) || ccx <= 0 || ccy <= 0) {
+    return null;
+  }
+  const ratioX = gcx / ccx;
+  const ratioY = gcy / ccy;
+  return {
+    x0: parent.x0 + (gx - cx * ratioX) * parent.sx,
+    y0: parent.y0 + (gy - cy * ratioY) * parent.sy,
+    sx: ratioX * parent.sx,
+    sy: ratioY * parent.sy,
+  };
+}
+
 /** 解析 PPTX 字节并生成 Markdown + layout */
 export async function importPptx(
   bytes: Uint8Array,
@@ -605,6 +724,7 @@ export async function importPptx(
 
   const slides: ImportedSlide[] = [];
   const hiddenSlides: number[] = [];
+  const rootTransform: BoxTransform = { x0: 0, y0: 0, sx: scaleX, sy: scaleY };
 
   for (let slideIndex = 0; slideIndex < slidePaths.length; slideIndex += 1) {
     const slidePath = slidePaths[slideIndex];
@@ -612,24 +732,32 @@ export async function importPptx(
     if (!xml) continue;
     const relsPath = slidePath.replace(/slides\/(slide\d+\.xml)$/, 'slides/_rels/$1.rels');
     const rels = await parseRelations(zip, relsPath, 'ppt/slides');
-    const inheritedBoxes = await loadInheritedBoxes(zip, slidePath, scaleX, scaleY);
+    const inheritedBoxes = await loadInheritedBoxes(zip, slidePath, rootTransform);
     const sldTag = /<p:sld\b[^>]*>/.exec(xml)?.[0] ?? '';
     if (attr(sldTag, 'show') === '0') hiddenSlides.push(slideIndex + 1);
-    if (/<p:grpSp\b/.test(xml)) noteUnsupportedGeometry('grpSp', slideIndex + 1);
     const contentBlocks: ContentBlock[] = [];
     const elements: SlideElement[] = [];
     let elementSeq = 0;
 
-    const shapeRe = /<p:(sp|pic|graphicFrame|cxnSp)\b[^>]*>[\s\S]*?<\/p:\1>/g;
-    let shapeMatch: RegExpExecArray | null;
-    while ((shapeMatch = shapeRe.exec(xml)) !== null) {
-      const kind = shapeMatch[1];
-      const block = shapeMatch[0];
-      let box = parseBox(block, scaleX, scaleY);
+    const processShapes = async (fragment: string, transform: BoxTransform): Promise<void> => {
+      for (const { kind, block } of splitTopLevelShapes(fragment)) {
+        if (kind === 'grpSp') {
+          const groupTransform = composeGroupTransform(block, transform);
+          if (groupTransform) {
+            const innerStart = block.indexOf('>') + 1;
+            const innerEnd = block.lastIndexOf('</p:grpSp>');
+            await processShapes(block.slice(innerStart, innerEnd), groupTransform);
+          } else {
+            noteUnsupportedGeometry('grpSp', slideIndex + 1);
+          }
+          continue;
+        }
+        let box = parseBox(block, transform);
 
       if (kind === 'pic') {
         const blip = /<a:blip\b[^>]*>/.exec(block)?.[0] ?? '';
-        const embed = attr(blip, 'r:embed');
+        const svgBlip = /<asvg:svgBlip\b[^>]*>/.exec(block)?.[0] ?? '';
+        const embed = attr(blip, 'r:embed') ?? attr(svgBlip, 'r:embed');
         const target = embed ? rels.get(embed) : undefined;
         const mediaFile = target ? zip.file(target) : null;
         if (!mediaFile || !box) {
@@ -644,17 +772,33 @@ export async function importPptx(
         assetSeq += 1;
         const assetName = `image-${assetSeq}.${ext}`;
         assets.push({ name: assetName, bytes: await mediaFile.async('uint8array') });
+        const cNvPr = /<p:cNvPr\b[^>]*>/.exec(block)?.[0] ?? '';
+        const alt = (attr(cNvPr, 'descr') ?? '').replace(/[\r\n\[\]]/g, ' ').trim();
         contentBlocks.push({
-          markdown: `![](${assetsDirName}/${assetName})`,
+          markdown: `![${alt}](${assetsDirName}/${assetName})`,
           box,
         });
         continue;
       }
 
       if (kind === 'graphicFrame') {
-        if (!/<a:tbl\b/.test(block) || !box) continue;
-        const rows = parseTableRows(block, colorScheme);
-        if (rows.length === 0) continue;
+        if (!box) continue;
+        if (/<a:tbl\b/.test(block)) {
+          const rows = parseTableRows(block, colorScheme);
+          if (rows.length === 0) continue;
+          contentBlocks.push({ markdown: tableToMarkdown(rows), box });
+          continue;
+        }
+        const chartTag = /<c:chart\b[^>]*>/.exec(block)?.[0] ?? '';
+        const chartEmbed = chartTag ? attr(chartTag, 'r:id') : null;
+        const chartPath = chartEmbed ? rels.get(chartEmbed) : undefined;
+        const chartXml = chartPath ? await zip.file(chartPath)?.async('string') : undefined;
+        if (!chartXml) continue;
+        const rows = parseChartRows(chartXml);
+        if (rows.length === 0) {
+          warnings.push(`第 ${slideIndex + 1} 页图表没有可提取的数据，已跳过`);
+          continue;
+        }
         contentBlocks.push({ markdown: tableToMarkdown(rows), box });
         continue;
       }
@@ -775,7 +919,15 @@ export async function importPptx(
         z: elementSeq,
       };
       elements.push(shape);
-    }
+      }
+    };
+
+    await processShapes(xml, rootTransform);
+    const notesTarget = [...rels.values()].find((target) =>
+      /notesSlides\/notesSlide\d+\.xml$/.test(target),
+    );
+    const notesXml = notesTarget ? await zip.file(notesTarget)?.async('string') : undefined;
+    const notes = notesXml ? extractNotesText(notesXml) : '';
 
     if (contentBlocks.length === 0) {
       // 只有形状/线条的页面也需要保留在 Markdown 中
@@ -789,7 +941,7 @@ export async function importPptx(
       if (ay !== by) return ay - by;
       return (a.box?.x ?? 0) - (b.box?.x ?? 0);
     });
-    slides.push({ contentBlocks, elements });
+    slides.push({ contentBlocks, elements, notes: notes || undefined });
   }
 
   if (unsupportedGeometry.size > 0) {
@@ -843,11 +995,12 @@ export async function importPptx(
     if (matchedBlocks < slide.contentBlocks.length) {
       warnings.push(`第 ${slideIndex + 1} 页部分内容块解析数量不一致，已尽量保留坐标`);
     }
-    if (Object.keys(boxes).length > 0 || slide.elements.length > 0) {
+    if (Object.keys(boxes).length > 0 || slide.elements.length > 0 || slide.notes) {
       layoutSlides[String(slideIndex)] = {
         mode: 'frozen',
         ...(Object.keys(boxes).length > 0 ? { boxes } : {}),
         ...(slide.elements.length > 0 ? { elements: slide.elements } : {}),
+        ...(slide.notes ? { notes: slide.notes } : {}),
       };
     }
   });

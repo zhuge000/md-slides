@@ -1,9 +1,15 @@
 /**
  * 轻量自建 i18n：zh / en / ja 三语 JSON 字典，持久化到 localStorage。
- * 中文为默认语言；未在 Tauri/浏览器 localStorage 可用时回退中文。
+ * 优先级：启动参数覆盖 > 用户手动选择 > 系统语言 > 中文兜底。
  */
 import { useCallback, useSyncExternalStore } from 'react';
 import { MESSAGES, type MessageKey } from './messages';
+
+declare global {
+  interface Window {
+    __MD_SLIDES_LOCALE__?: string;
+  }
+}
 
 export type Locale = 'zh' | 'en' | 'ja';
 export type { MessageKey };
@@ -23,18 +29,52 @@ export const LOCALE_OPTIONS: LocaleOption[] = [
 const STORAGE_KEY = 'md-slides:locale';
 const listeners = new Set<() => void>();
 
-function isLocale(value: string | null): value is Locale {
+function isLocale(value: string | null | undefined): value is Locale {
   return value === 'zh' || value === 'en' || value === 'ja';
 }
 
+function normalizeLocale(value: string | null | undefined): Locale | null {
+  if (!value) return null;
+  const lower = value.toLowerCase().replace('_', '-');
+  if (lower === 'zh' || lower.startsWith('zh-')) return 'zh';
+  if (lower === 'ja' || lower.startsWith('ja-')) return 'ja';
+  if (lower === 'en' || lower.startsWith('en-')) return 'en';
+  return null;
+}
+
+export function resolveLocale(
+  launch: string | null | undefined,
+  stored: string | null | undefined,
+  languages: readonly string[],
+): Locale {
+  const fromLaunch = normalizeLocale(launch);
+  if (fromLaunch) return fromLaunch;
+  if (isLocale(stored)) return stored;
+  for (const lang of languages) {
+    const matched = normalizeLocale(lang);
+    if (matched) return matched;
+  }
+  return 'zh';
+}
+
 function detectLocale(): Locale {
+  let stored: string | null = null;
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (isLocale(stored)) return stored;
+    stored = localStorage.getItem(STORAGE_KEY);
   } catch {
     // 忽略存储异常
   }
-  return 'zh';
+  const languages =
+    typeof navigator !== 'undefined'
+      ? navigator.languages?.length
+        ? navigator.languages
+        : [navigator.language]
+      : [];
+  return resolveLocale(
+    typeof window !== 'undefined' ? window.__MD_SLIDES_LOCALE__ : null,
+    stored,
+    languages,
+  );
 }
 
 let currentLocale: Locale = detectLocale();

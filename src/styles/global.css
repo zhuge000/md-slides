@@ -1084,6 +1084,8 @@ body.resizing-columns {
 
 /* 预览窗口下方工具栏：仅放翻页、演讲者视图与放映入口 */
 .stage-foot {
+  position: relative;
+  z-index: 2;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -1243,8 +1245,6 @@ body.resizing-columns {
 }
 .stage-viewport.stage-viewport-workspace .stage-frame {
   cursor: default;
-  /* margin:auto 在内容大于视口时退化为 0，避免 flex 居中导致左侧内容无法滚到 */
-  margin: auto;
 }
 .stage-viewport.stage-viewport-workspace.is-panning,
 .stage-viewport.stage-viewport-workspace.is-panning .stage-frame {

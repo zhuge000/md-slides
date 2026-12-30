@@ -330,16 +330,16 @@ export function writeExportFile(path: string, bytes: Uint8Array): Promise<void> 
   return invokeCommand<void>('export_write_file', { path, bytes: Array.from(bytes) });
 }
 
-/** 选择要导入的 PowerPoint 文件 */
-export async function pickPptxImportFile(): Promise<string | null> {
+/** 选择要导入的文档（PPTX / DOCX / PDF） */
+export async function pickImportSourceFile(): Promise<string | null> {
   if (!isTauri()) {
     throw new Error('导入需要在桌面应用中使用');
   }
   const selected = await open({
-    title: '导入 PowerPoint',
+    title: '导入文档',
     multiple: false,
     directory: false,
-    filters: [{ name: 'PowerPoint 演示文稿', extensions: ['pptx'] }],
+    filters: [{ name: 'PPTX / DOCX / PDF 文档', extensions: ['pptx', 'docx', 'pdf'] }],
   });
   return typeof selected === 'string' ? selected : null;
 }
@@ -356,8 +356,8 @@ export async function pickImportMarkdownPath(defaultPath: string): Promise<strin
   });
 }
 
-/** 读取系统对话框选择的 PPTX 字节 */
-export async function readPptxFile(path: string): Promise<Uint8Array> {
+/** 读取系统对话框选择的源文件字节 */
+export async function readImportFile(path: string): Promise<Uint8Array> {
   const data = await invokeCommand<number[]>('import_read_pptx', { path });
   return new Uint8Array(data);
 }

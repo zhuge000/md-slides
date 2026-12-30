@@ -4,6 +4,7 @@ theme: ocean
 aspect: 16:9
 font: sans
 ---
+
 # Getting started & basics
 
 ## MD Slides
@@ -118,7 +119,6 @@ Use `$...$` inline and `$$...$$` for a display block; KaTeX renders both.
 $$
 \int_0^1 x^2 \, dx = \frac{1}{3}
 $$
-
 
 
 
